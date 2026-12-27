@@ -13,6 +13,9 @@ use gpui::{prelude::FluentBuilder, *};
 use std::rc::Rc;
 use crate::sidebar::{Check, DOC_ROW_H, GROUP_GAP, INDENT, ROW_GAP, ROW_ICON, ROW_ITEMS, ROW_DIVIDERS, ROW_R, SB_X, SECTION_TOP, checkbox, row_menu_height};
 
+/// The sidebar header's 排序 button's slot in `more_bounds`.
+const SORT_SLOT: &str = "sidebar-sort";
+
 impl Workspace {
     /// Estimate the open menu the same way for the pointer, the keyboard and both ⋯ buttons.
     pub(crate) fn row_menu_h(&self, id: &str) -> f32 {
@@ -24,9 +27,25 @@ impl Workspace {
     pub(crate) fn row_menu_at(&self, id: String, at: Point<Pixels>, batch: bool, window: &Window) -> RowMenu {
         crate::design::menu::set_viewport(window);
         // A context menu hangs from a point, with the same gap on whichever side fits.
-        let h = if batch { row_menu_height(6, 0) } else { self.row_menu_h(&id) };
+        let h = if batch { row_menu_height(6, 0) } else if self.on_wall(&id) { row_menu_height(crate::sidebar_tree::row_menu::CARD_ITEMS, 1) } else { self.row_menu_h(&id) };
         let (pos, corner) = crate::design::hang(Bounds::new(at, size(px(0.), px(0.))), crate::design::Align::Start, Some(h));
         RowMenu { id, pos, corner, sub: false, batch, from: None }
+    }
+
+    /// The sidebar header's 排序 button: opens the global order's menu (`sidebar_sort_menu`) under it.
+    fn sidebar_sort_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.folder_page.read(cx).sort_menu.is_some();
+        let (record, lookup) = (self.more_bounds.clone(), self.more_bounds.clone());
+        crate::ui::header_icon("sidebar-sort", "sort-down").relative().selected(open)
+            .tip(crate::l10n::tr("排序", "Sort by"), None)
+            .children(crate::devtools::anchor_probe(SORT_SLOT))
+            .child(canvas(move |b, _, _| { record.borrow_mut().insert(SORT_SLOT.into(), b); }, |_, _, _, _| {}).absolute().inset_0())
+            .on_mouse_down(MouseButton::Left, cx.listener(move |w, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let b = if open { None } else { lookup.borrow().get(SORT_SLOT).copied() };
+                w.folder_page.update(cx, |p, _| p.sort_menu = b);
+                cx.notify();
+            }))
     }
 
     pub(crate) fn render_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -39,8 +58,9 @@ impl Workspace {
         // Not in a phone's drawer: folders aren't added there.
         let add = (!self.drawer(window) && !crate::cloud::sync_first()).then(|| crate::ui::header_icon("section-add", "folder-plus").tip(if cfg!(target_family = "wasm") { crate::l10n::tr("新建文件夹", "New Folder") } else { crate::l10n::tr("添加文件夹", "Add Folder") }, Some(crate::shortcuts::hint("workspace::OpenFolder", "⌘ + ⇧ + O")))
             .on_click(cx.listener(|w, _: &ClickEvent, window, cx| w.open_folder_dialog(window, cx))));
-        // 排序 has no button here: the top-level folders follow the folder pages' 显示 › 排序 (one setting).
-        let header = self.sidebar_header(add, cx);
+        // 排序 beside it: the global order (显示 › 排序 on a top-level folder's page, one setting). Not in a phone's drawer.
+        let sort = (!self.drawer(window)).then(|| self.sidebar_sort_button(cx));
+        let header = self.sidebar_header(Some(div().flex().items_center().gap(px(crate::design::HEADER_ACTIONS_GAP)).children(sort).children(add)), cx);
 
         let nav = div().flex_none();
 
@@ -116,6 +136,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .child(header)
+            .children(self.sidebar_sort_menu(cx))
             .child(nav)
             .child(fixed)
             .child(self.sidebar_drop_zone(div().id("doc-list")
@@ -181,8 +202,14 @@ impl Workspace {
         let id = e.id.clone();
         let id2 = e.id.clone();
         let (in_lib, pinned) = (key == "doc", key == "pinned");
+        // 三栏's notes carried here go into this folder (`three_pane::NoteDrag`)
+        let into = (in_lib && e.meta.folder.is_some()).then(|| e.id.clone());
         div()
             .id(SharedString::from(format!("{key}-{}", e.id)))
+            .when_some(into, |d, folder| d.drag_over::<super::three_pane::NoteDrag>(|s, _, _, _| s.bg(Theme::sidebar_landed()))
+                .on_drop(cx.listener(move |w, d: &super::three_pane::NoteDrag, _, cx| {
+                    for id in d.ids.iter().filter(|x| **x != folder) { w.move_into_folder(id, &folder, cx); }
+                })))
             .group("doc-row")
             .mb(px(ROW_GAP))
             .rounded(px(ROW_R))
@@ -303,7 +330,7 @@ impl Workspace {
             .has_popup().selected(open)
             .icon("plus")
             .child({ let slot = slot.clone(); canvas(move |b, _, _| { record.borrow_mut().insert(slot.clone(), b); }, |_, _, _, _| {}).absolute().inset_0() })
-            .tip(crate::l10n::tr("新建", "New"), None)
+            .tip(if e.meta.is_gallery() { crate::folder_page::add_label() } else { crate::l10n::tr("新建", "New") }, None)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
@@ -338,7 +365,7 @@ impl Workspace {
         let selected = (self.view == View::Doc && (self.current.as_deref() == Some(e.id.as_str()) || (note.is_some() && self.current.as_deref() == note))) || (self.view == View::Folder && self.folder_current.as_deref() == Some(e.id.as_str()))
             // the open page is inside this folded folder (`here_row`, #556)
             || (key == "doc" && self.sidebar.read(cx).here.as_deref() == Some(e.id.as_str()));
-        let renaming = self.rename.as_ref().filter(|r| r.id == e.id).map(|r| r.field.clone());
+        let renaming = self.rename.as_ref().filter(|r| r.id == e.id && !self.notes_shows(&e.id)).map(|r| r.field.clone());
         let title = match renaming {
             // The field opens with the text exactly where the name was (2 + 1 + 6 = the
             // label's 9): a white well with a thin edge, wrapped in a soft focus ring.
@@ -485,10 +512,10 @@ impl Workspace {
                     _ if folder => {
                         let s = if key == "doc" { self.sidebar.read(cx).drag.pop(&e.id) } else { 1. };
                         // Open, the open folder's icon, crossfading with the closed one as it opens and closes (#750).
-                        let o = if drop_target || !toggle { 0. } else if key == "doc" { self.sidebar.read(cx).drag.open_icon(&e.id, open) } else if open { 1. } else { 0. };
+                        let o = if drop_target || !toggle || e.meta.is_gallery() { 0. } else if key == "doc" { self.sidebar.read(cx).drag.open_icon(&e.id, open) } else if open { 1. } else { 0. };
                         let face = |name: &'static str, a: f32| div().absolute().inset_0().flex().items_center().justify_center().opacity((1. - chevron) * a)
                             .child(icon(name, ROW_ICON, Theme::icon()).with_transformation(Transformation::scale(size(s, s))));
-                        d.when(o < 0.995, |d| d.child(face(if drop_target { "folder-input" } else { "folder" }, 1. - o)))
+                        d.when(o < 0.995, |d| d.child(face(if drop_target { "folder-input" } else { crate::search::folder_glyph(&e.meta) }, 1. - o)))
                             .when(o > 0.005, |d| d.child(face("folder-open", o)))
                         .when(chevron > 0.005, |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().opacity(chevron)
                             .child(icon("disclosure", ROW_ICON, Theme::icon())

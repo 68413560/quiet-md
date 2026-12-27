@@ -16,7 +16,7 @@ Secrets (signing identities, notary and API keys, the minisign key's password, O
 
 ## 1. Pick the commit and cut the release branch
 
-1. The starting point is a main commit whose **full** CI is green: `gh workflow run ci.yml --ref main` (a push to main runs only the quick job; see AGENTS.md › CI). Fix a red run on main first.
+1. The starting point is a main commit whose **full** CI is green: `gh workflow run ci.yml --ref main` (a push to main starts no run; see AGENTS.md › CI). Fix a red run on main first.
 2. Releases come from `release/<v>`, not from main, so the many pushes to main don't knock the release commit out of the way:
    ```sh
    git switch --detach <sha>
@@ -38,11 +38,15 @@ Secrets (signing identities, notary and API keys, the minisign key's password, O
 
 ## 3. Checks on the release commit
 
-All three on the branch's sha:
+Run these checks on the release commit.
 
 - `scripts/check.sh --full`: every test and both clippy passes in release, the web build, `FDL_FUZZ_SEEDS=2000 random_edits`, and `this_release_has_notes_in_its_own_format`.
 - `gh workflow run ci.yml --ref release/<v>`: every job green (macOS, Windows, Linux, Android, web). Keep the run id; the Linux packages and symbols come from it.
 - The Windows installer acceptance (step 5).
+
+**Performance checks are opt-in after 0.2.16.** Only run a release performance check when the maintainer explicitly requests it for that version. Otherwise proceed without starting or waiting for a performance run. Scheduled monitoring on main continues independently.
+
+For a requested full check, use the release commit’s green `perf/nightly` status or run `scripts/perf-nightly.sh --run <release-ci-run-id> --force` in a clean, dedicated checkout. See the [performance gate](performance/gate.md) for the baseline and how to investigate regressions.
 
 The push hook's tier is not enough for a tag.
 

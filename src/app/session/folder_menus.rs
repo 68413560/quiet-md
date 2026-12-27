@@ -33,7 +33,7 @@ impl Workspace {
         Rc::new(move |on, _, cx| ws.update(cx, |w, cx| { let changed = set(w, on, cx); if changed { cx.notify(); } changed }).unwrap_or(false))
     }
 
-    fn sort_act(&mut self, a: SortAct, _window: &mut Window, cx: &mut Context<Self>) {
+    fn sort_act(&mut self, a: SortAct, window: &mut Window, cx: &mut Context<Self>) {
         match a {
             SortAct::Sort(field) => return self.sort_by(field, cx),
             SortAct::FolderSort(folder, spec) => return self.set_folder_sort(&folder, spec, cx),
@@ -55,6 +55,10 @@ impl Workspace {
                 self.folder_page.update(cx, |p, _| p.folders_first = !p.folders_first);
                 self.save_page_view(cx);
             }
+            SortAct::Tidy(folder) => {
+                self.folder_page.update(cx, |p, _| p.view_menu = false);
+                return self.tidy_pictures(&folder, window, cx)
+            }
             SortAct::View(folder, v) => self.set_page_view(&folder, v, cx),
             SortAct::Col(c) => {
                 self.folder_page.update(cx, |p, _| {
@@ -64,8 +68,24 @@ impl Workspace {
                 self.save_page_view(cx);
             }
             SortAct::CloseView => self.folder_page.update(cx, |p, _| p.view_menu = false),
+            SortAct::CloseSortMenu => self.folder_page.update(cx, |p, _| p.sort_menu = None),
+            SortAct::FollowGlobal(folders) => {
+                self.folder_page.update(cx, |p, _| { p.sort_menu = None; for f in &folders { p.set_override(f, None); } });
+                self.save_page_view(cx);
+            }
         }
         cx.notify();
+    }
+
+    /// The sidebar header's 排序 menu, hung off its button, when open (`FolderPage::global_sort_menu`).
+    /// A pick shuts it (shadcn's DropdownMenu).
+    pub(crate) fn sidebar_sort_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let b = self.folder_page.read(cx).sort_menu?;
+        let to = self.sort_to(cx);
+        let shut: OnSort = { let to = to.clone(); Rc::new(move |a, window, cx| { let close = !matches!(a, SortAct::CloseSortMenu); to(a, window, cx); if close { to(SortAct::CloseSortMenu, window, cx); } }) };
+        let menu = self.folder_page.read(cx).global_sort_menu(&self.entries, &shut);
+        let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
+        Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner)))).with_priority(crate::design::layer::MENU).into_any_element())
     }
 
     /// The folder whose sort a phone's 排序 row opens in a sheet: the row menu's, else the open folder's.
@@ -92,12 +112,14 @@ impl Workspace {
     pub(crate) fn view_menu(&self, phone: bool, cx: &mut Context<Self>) -> crate::design::Popover {
         use crate::masonry::PageView;
         let folder = self.folder_current.clone();
+        if !phone && let Some(w) = self.wall_open() { return self.folder_page.read(cx).wall_menu(&w, &self.sort_to(cx)) }
         let f = folder.clone().unwrap_or_default();
         let current = if phone { if self.phone_list(cx) { PageView::List } else { PageView::Grid } }
             else { self.page_view(&f, &self.level_entries(Some(&f), cx), cx).unwrap_or(PageView::Masonry) };
-        let masonry = if current == PageView::Masonry { self.folder_page.read(cx).masonry.clone().menu_rows(&f) } else { vec![] };
+        let masonry = if current == PageView::Masonry { self.folder_page.read(cx).masonry.clone().menu_rows(&f, self.is_gallery(&f)) } else { vec![] };
+        let tidy = !phone && current != PageView::Masonry && self.loose(&f, cx).is_some();
         let (set, to, sheet) = (self.sub_set(view_sort_sub(), cx), self.sort_to(cx), self.sheet_folder());
-        self.folder_page.read(cx).view_menu(folder.as_deref(), current, phone, masonry, &self.entries, set, sheet, &to)
+        self.folder_page.read(cx).view_menu(folder.as_deref(), current, phone, masonry, tidy, &self.entries, set, sheet, &to)
     }
 
     /// A phone's sheet for a folder's own sort, `open_folder_sort`'s. Under 手动排序 no folder has one, which it says.
@@ -119,6 +141,7 @@ impl Workspace {
         let place = |pos: Point<Pixels>, corner: Anchor, menu: crate::design::Popover| {
             deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu.fit(crate::design::room(pos, corner)))).with_priority(crate::design::layer::MENU).into_any_element()
         };
+        out.extend(self.picture_menu(window, cx));
         if self.folder_page.read(cx).view_menu && let Some(b) = self.folder_page.read(cx).anchor("page-view") {
             let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
             out.push(place(pos, corner, self.view_menu(self.phone_pages(window, cx), cx)));

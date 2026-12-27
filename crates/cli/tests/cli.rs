@@ -438,6 +438,16 @@ fn wiki_links_become_mentions_that_follow_moves() {
 }
 
 #[test]
+fn blocks_in_empty_and_long_sections() {
+    let md = format!("# Empty\n\n# Body\n\n{}## Nested\n\n```rs\nneedle\n```\n\n# Next\n\n```\nneedle\n```", "paragraph\n\n".repeat(500));
+    let lib = library(&[("Doc", &md)]);
+    let count = |args: &[&str]| json(&lib, args)["blocks"].as_array().unwrap().len();
+    assert_eq!(count(&["blocks", "Doc#Empty", "--no-heading"]), 0);
+    assert_eq!(count(&["blocks", "Doc#Body", "--no-heading"]), 502);
+    assert_eq!(count(&["blocks", "Doc#Body", "--section", "--kind", "code", "--grep", "needle"]), 1);
+}
+
+#[test]
 fn sections_can_be_extended_and_read_without_their_heading() {
     let lib = library(&[("Plan", PLAN)]);
     ok(&lib, &["insert", "Plan", "--end-of", "Tasks", "--md", "- [ ] review"]);
@@ -445,6 +455,13 @@ fn sections_can_be_extended_and_read_without_their_heading() {
     assert_eq!(tasks.as_array().unwrap().last().unwrap()["text"], "review");
     let body = ok(&lib, &["read", "Plan#Tasks", "--no-heading"]);
     assert!(!body.contains("## Tasks") && body.contains("- [ ] review"), "{body}");
+    // `blocks --section` lists the whole section, not just the heading (#978),
+    // and still combines with the other filters.
+    let texts = |args: &[&str]| json(&lib, args)["blocks"].as_array().unwrap().iter().map(|b| b["text"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(texts(&["blocks", "Plan#Tasks", "--section"]), ["Tasks", "write the guide", "parse arguments", "measure agents", "review"]);
+    assert_eq!(texts(&["blocks", "Plan#Tasks", "--section", "--kind", "todo", "--undone"]), ["write the guide", "measure agents", "review"]);
+    assert_eq!(texts(&["blocks", "Plan#Tasks", "--no-heading"]), ["write the guide", "parse arguments", "measure agents", "review"]);
+    assert_eq!(texts(&["blocks", "Plan#Tasks"]), ["Tasks"]);
     let out = ok(&lib, &["run", "-e", "return lib.doc('Plan').markdown('Goals', { section: true, heading: false })"]);
     assert!(out.starts_with("Ship the CLI."), "{out}");
 }

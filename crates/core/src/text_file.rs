@@ -3,7 +3,6 @@
 //! store lists these files and does not look inside (`doc_kind::is_code_name`).
 
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// The largest file opened: all of it is held, twice while it is saved.
 pub const MOST_BYTES: u64 = 64 << 20;
@@ -23,7 +22,7 @@ impl Format {
 
 /// The file as it was last read or written here: a save goes ahead only over this.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Base { stamp: Option<(u64, SystemTime)>, sha: [u8; 20] }
+pub struct Base { len: u64, sha: [u8; 20] }
 
 /// A file as its editor shows it: `\n` line ends, no byte order mark.
 pub struct Loaded {
@@ -46,16 +45,15 @@ pub enum SaveError {
     Other(String),
 }
 
-fn stamp(p: &Path) -> Option<(u64, SystemTime)> { let m = std::fs::metadata(p).ok()?; Some((m.len(), m.modified().ok()?)) }
 fn sha(b: &[u8]) -> [u8; 20] { sha1_smol::Sha1::from(b).digest().bytes() }
 
 /// Reads `path`; call it off the window's thread.
 pub fn load(path: &Path) -> Result<Loaded, ReadError> {
-    let was = stamp(path).ok_or(ReadError::Gone)?;
-    if !path.is_file() { return Err(ReadError::Gone) }
-    if was.0 > MOST_BYTES { return Err(ReadError::TooBig) }
+    let meta = std::fs::metadata(path).map_err(|_| ReadError::Gone)?;
+    if !meta.is_file() { return Err(ReadError::Gone) }
+    if meta.len() > MOST_BYTES { return Err(ReadError::TooBig) }
     let bytes = std::fs::read(path).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { ReadError::Gone } else { ReadError::Other(e.to_string()) })?;
-    let base = Base { stamp: Some(was), sha: sha(&bytes) };
+    let base = Base { len: bytes.len() as u64, sha: sha(&bytes) };
     let (text, enc, bom) = decode(&bytes)?;
     // the line ends most of its lines have; the others follow when it is saved, as in VS Code
     let (crlf, all) = (text.matches("\r\n").count(), text.matches('\n').count());
@@ -115,8 +113,9 @@ fn encode(text: &str, f: Format) -> Result<Vec<u8>, SaveError> {
 
 /// Whether the file is no longer what `base` says; a file only touched is not.
 pub fn changed(path: &Path, base: &Base) -> bool {
-    let now = stamp(path);
-    now != base.stamp && (now.is_none_or(|n| n.0 > MOST_BYTES) || std::fs::read(path).map_or(true, |b| sha(&b) != base.sha))
+    // Two writes in one filesystem tick can have the same size and modification time.
+    let Ok(meta) = std::fs::metadata(path) else { return true };
+    !meta.is_file() || meta.len() != base.len || std::fs::read(path).map_or(true, |b| sha(&b) != base.sha)
 }
 
 /// Writes `text` over the file, whole or not at all, keeping its permissions and, through a link, the
@@ -144,7 +143,7 @@ pub fn save(path: &Path, text: &str, format: Format, base: Option<&Base>) -> Res
     })();
     if done.is_err() { let _ = std::fs::remove_file(&tmp); }
     done.map_err(other)?;
-    Ok(Base { stamp: stamp(&real), sha })
+    Ok(Base { len: bytes.len() as u64, sha })
 }
 
 #[cfg(test)]
@@ -168,6 +167,20 @@ mod tests {
             save(&p, &format!("{}x", l.text), l.format, Some(&base)).unwrap();
             assert!(std::fs::read(&p).unwrap().starts_with(b));
         }
+    }
+
+    #[test]
+    fn same_size_and_time_do_not_hide_an_external_edit() {
+        let (_d, p) = at("a.rs", b"one\n");
+        let time = std::fs::metadata(&p).unwrap().modified().unwrap();
+        let l = load(&p).unwrap();
+        std::fs::write(&p, "two\n").unwrap();
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(time).unwrap();
+        assert!(changed(&p, &l.base));
+        assert_eq!(save(&p, "mine\n", l.format, Some(&l.base)), Err(SaveError::Changed));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "two\n");
+        std::fs::write(&p, "one\n").unwrap();
+        assert!(!changed(&p, &l.base));
     }
 
     /// Changed by another program since it was read: not written over, unless asked to.

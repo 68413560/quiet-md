@@ -68,10 +68,10 @@ use kept::{FRAMES, KEYS, PICTURES, SCALE};
 mod kept {
     use super::*;
     use crate::hotpatch::Kept;
-    pub(super) static PICTURES: Kept<std::cell::OnceCell<Entity<DocImages>>> = Kept::new(std::cell::OnceCell::new);
-    pub(super) static FRAMES: Kept<RefCell<HashMap<WindowId, Instant>>> = Kept::new(RefCell::default);
-    pub(super) static SCALE: Kept<std::cell::Cell<f32>> = Kept::new(|| std::cell::Cell::new(2.));
-    pub(super) static KEYS: Kept<RefCell<HashMap<SharedUri, (Arc<Path>, u32)>>> = Kept::new(RefCell::default);
+    pub(super) static PICTURES: Kept<std::cell::OnceCell<Entity<DocImages>>> = Kept::new("pictures::PICTURES", std::cell::OnceCell::new);
+    pub(super) static FRAMES: Kept<RefCell<HashMap<WindowId, Instant>>> = Kept::new("pictures::FRAMES", RefCell::default);
+    pub(super) static SCALE: Kept<std::cell::Cell<f32>> = Kept::new("pictures::SCALE", || std::cell::Cell::new(2.));
+    pub(super) static KEYS: Kept<RefCell<HashMap<SharedUri, (Arc<Path>, u32)>>> = Kept::new("pictures::KEYS", RefCell::default);
 }
 
 /// Decodes at a time: half the cores, 2 to 4. Each holds a row of the file

@@ -22,7 +22,7 @@ webgl = ["gpui_platform_web/webgl"]
 # screenshots never depend on the network; off in shipped builds.
 embed-xiaolai = []
 # `hotpatch`: patching code into the running app on macOS (src/hotpatch.rs, scripts/hot.sh). Development only.
-hotpatch = ["dep:subsecond", "dep:dioxus-devtools"]
+hotpatch = ["fdl_core/hotpatch", "dep:subsecond", "dep:dioxus-devtools"]
 
 # `fdl_core` is the GPUI-free document engine; plain `cargo test` covers both.
 [workspace]

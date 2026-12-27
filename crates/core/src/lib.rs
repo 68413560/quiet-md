@@ -44,6 +44,8 @@ pub mod git_push;
 mod format_fuzz_tests;
 pub mod guides;
 pub mod highlight;
+#[cfg(feature = "hotpatch")]
+pub mod kept;
 pub mod html_page;
 pub mod lang;
 pub mod markdown;

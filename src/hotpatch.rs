@@ -39,18 +39,22 @@ pub fn call<R>(f: impl FnMut() -> R) -> R {
     { let mut f = f; f() }
 }
 
-/// Stands in for a thread local whose value has to outlive a patch (a patched thread local starts
-/// over; a static stays). For the main thread alone.
+/// Stands in for a thread local whose value has to outlive a patch: a patch brings its own copy of
+/// this crate's thread locals and statics, starting over, so the value is held by `fdl_core`, which
+/// is never patched, under a name. For the main thread alone.
 #[cfg(feature = "hotpatch")]
-pub struct Kept<T>(std::sync::OnceLock<T>, fn() -> T);
-// SAFETY: only the main thread reaches one, as it did the thread local (checked in `with`).
+pub struct Kept<T>(&'static str, fn() -> T);
 #[cfg(feature = "hotpatch")]
-unsafe impl<T> Sync for Kept<T> {}
-#[cfg(feature = "hotpatch")]
-impl<T> Kept<T> {
-    pub const fn new(init: fn() -> T) -> Self { Self(std::sync::OnceLock::new(), init) }
+impl<T: 'static> Kept<T> {
+    pub const fn new(name: &'static str, init: fn() -> T) -> Self { Self(name, init) }
     pub fn with<R>(&'static self, f: impl FnOnce(&T) -> R) -> R {
         assert_eq!(std::thread::current().name(), Some("main"), "a Kept value is the main thread's");
-        f(self.0.get_or_init(self.1))
+        let at = fdl_core::kept::at(self.0).unwrap_or_else(|| {
+            let at = Box::into_raw(Box::new((self.1)())) as usize;
+            fdl_core::kept::put(self.0, at);
+            at
+        });
+        // SAFETY: a leaked box of this name's type (a changed type needs a restart), on its one thread.
+        f(unsafe { &*(at as *const T) })
     }
 }

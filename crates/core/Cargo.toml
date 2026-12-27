@@ -20,6 +20,8 @@ web-sqlite = ["dep:rusqlite", "dep:sqlite-wasm-rs"]
 # What the tests make end-to-end encrypted libraries with, as 0.2.8–0.2.13 did (the keys set up, a
 # folder encrypted): for the web client's tests of making them plaintext. Goes with the migration.
 e2ee-fixtures = []
+# `kept`: what the app's `hotpatch` development build keeps while its own code is replaced.
+hotpatch = []
 
 # Needs the fixtures that make an encrypted library (`--features e2ee-fixtures`).
 [[test]]

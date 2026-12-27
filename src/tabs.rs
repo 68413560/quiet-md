@@ -682,7 +682,8 @@ mod tests {
             // `open_in` itself, and a tab coming forward with the page it waited to show
             ("app/tabs.rs", 2),
             // `try_open`'s folder and 正文 turns; a deleted page's folder shown in its place; 退出 a board
-            ("app.rs", 4),
+            // plus the two guarded continuations of a load into an already chosen tab, checked below
+            ("app.rs", 6),
             // `open_folder`'s 正文 turn and its wait for a save
             ("app/session/folder_nav.rs", 2),
             // the web's page as it was left, at load
@@ -709,6 +710,14 @@ mod tests {
             }
         }
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // A later click can supersede either async request. Only resume the pending target.
+        let app = std::fs::read_to_string(root.join("app.rs")).unwrap();
+        for (name, pending) in [("download_then_open", "downloading"), ("load_then_open", "opening")] {
+            let body = app.split_once(&format!("fn {name}(")).unwrap().1.split("\n    }").next().unwrap();
+            let guard = format!("if w.{pending}.as_deref() != Some(target.as_str()) {{ return }}");
+            let after = body.split_once(&guard).expect("check the pending target before resuming").1;
+            assert_eq!(after.matches("w.try_open(&target, window, cx)").count(), 1, "{name}");
+        }
         let mut found = vec![];
         walk(&root, &root, &mut found);
         found.sort();

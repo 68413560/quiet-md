@@ -495,5 +495,4 @@ pub(super) const STRINGS: &[super::Row] = &[
     ("向下分屏", ["向下分割", "下に分割", "아래로 분할", "Diviser en bas", "Dividir hacia abajo", "تقسيم للأسفل", "Aşağı böl", "Chia màn hình xuống dưới"]),
     ("另一个程序", ["另一個應用程式", "別のアプリ", "다른 앱", "une autre application", "otra aplicación", "تطبيق آخر", "başka bir uygulama", "một ứng dụng khác"]),
     ("坚果云", ["堅果雲", "Nutstore", "Nutstore", "Nutstore", "Nutstore", "Nutstore", "Nutstore", "Nutstore"]),
-    ("查看评论", ["檢視評論", "コメントを表示", "댓글 보기", "Voir le commentaire", "Ver comentario", "عرض التعليق", "Yorumu görüntüle", "Xem bình luận"]),
 ];

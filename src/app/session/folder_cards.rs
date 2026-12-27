@@ -42,7 +42,7 @@ impl Workspace {
                 let Some(b) = self.more_bounds.borrow().get(&key).copied() else { return };
                 crate::design::menu::set_viewport(window);
                 let (pos, corner) = crate::design::hang(b, crate::design::Align::End, Some(self.row_menu_h(&id)));
-                self.row_menu = Some(RowMenu { id, pos, corner, sub: false, batch: false, from: Some(key) });
+                self.row_menu = Some(RowMenu { id, pos, corner, sub: false, more: false, batch: false, from: Some(key) });
                 cx.notify();
             }
             CardAct::NewChild(id) => self.new_child(&id, window, cx),

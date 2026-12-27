@@ -29,7 +29,7 @@ impl Workspace {
         // A context menu hangs from a point, with the same gap on whichever side fits.
         let h = if batch { row_menu_height(6, 0) } else if self.on_wall(&id) { row_menu_height(crate::sidebar_tree::row_menu::CARD_ITEMS, 1) } else { self.row_menu_h(&id) };
         let (pos, corner) = crate::design::hang(Bounds::new(at, size(px(0.), px(0.))), crate::design::Align::Start, Some(h));
-        RowMenu { id, pos, corner, sub: false, batch, from: None }
+        RowMenu { id, pos, corner, sub: false, more: false, batch, from: None }
     }
 
     /// The sidebar header's 排序 button: opens the global order's menu (`sidebar_sort_menu`) under it.
@@ -297,7 +297,7 @@ impl Workspace {
                     crate::design::menu::set_viewport(window);
                     let menu_h = w.row_menu_h(&id);
                     let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
-                    w.row_menu = Some(RowMenu { id: id.clone(), pos, corner, sub: false, batch: false, from: Some(from.clone()) });
+                    w.row_menu = Some(RowMenu { id: id.clone(), pos, corner, sub: false, more: false, batch: false, from: Some(from.clone()) });
                     window.focus(&w.focus, cx);
                     cx.notify();
                 }),
@@ -309,7 +309,7 @@ impl Workspace {
                 crate::design::menu::set_viewport(window);
                 let menu_h = w.row_menu_h(&kid);
                 let (pos, corner) = crate::design::hang(b, crate::design::Align::Start, Some(menu_h));
-                w.row_menu = Some(RowMenu { id: kid.clone(), pos, corner, sub: false, batch: false, from: Some(kfrom.clone()) });
+                w.row_menu = Some(RowMenu { id: kid.clone(), pos, corner, sub: false, more: false, batch: false, from: Some(kfrom.clone()) });
                 cx.notify();
             })))
     }

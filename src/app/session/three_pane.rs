@@ -324,7 +324,7 @@ impl Workspace {
                     if w.row_menu.as_ref().is_some_and(|m| m.from.as_deref() == Some("notes")) { w.row_menu = None; return cx.notify() }
                     crate::design::menu::set_viewport(window);
                     let (pos, corner) = crate::design::hang(b, crate::design::Align::End, Some(w.row_menu_h(&id)));
-                    w.row_menu = Some(crate::shell::RowMenu { id, pos, corner, sub: false, batch: false, from: Some("notes".into()) });
+                    w.row_menu = Some(crate::shell::RowMenu { id, pos, corner, sub: false, more: false, batch: false, from: Some("notes".into()) });
                     cx.notify();
                 })));
         let body = if count == 0 {

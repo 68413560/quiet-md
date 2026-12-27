@@ -38,7 +38,7 @@ pub(crate) fn follow(cx: &mut App, url: &str) -> bool {
 }
 
 impl Workspace {
-    /// 打开文件…: pick Markdown files and open them in place, each in a tab.
+    /// 打开文件…: pick files and open them in place, each in a tab.
     pub fn open_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.row_menu = None;
         let paths = pick(cx);
@@ -49,7 +49,7 @@ impl Workspace {
         .detach();
     }
 
-    /// Open Markdown files and folders where they are: each file where `to` says, brought forward
+    /// Open files (Markdown, PDFs, code) and folders where they are: each file where `to` says, brought forward
     /// (the tab already showing it, in this window or another, comes forward instead); a file
     /// outside the top-level folders is edited in place, never listed in the sidebar; anything else
     /// is imported as before.

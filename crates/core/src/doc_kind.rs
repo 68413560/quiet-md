@@ -47,8 +47,8 @@ pub fn is_pdf_name(name: &str) -> bool { name.rsplit_once('.').is_some_and(|(s, 
 
 /// Code and plain text (T68), by extension: listed in their folders under their whole name, never read by a
 /// listing or as a document, not synced. Not here: what holds secrets by its name (`.pem`, `.key`), `.svg`
-/// (a picture), and what is in `LIBRARY_FILES`.
-const CODE_EXTS: &[&str] = &[
+/// (a picture), and what is in `LIBRARY_FILES`. The packages declare them: run scripts/file-types.py after a change.
+pub const CODE_EXTS: &[&str] = &[
     // text, data and settings
     "txt", "text", "log", "csv", "tsv", "json", "jsonc", "json5", "jsonl", "ndjson", "geojson", "webmanifest", "yaml", "yml", "toml", "ini", "cfg", "conf", "config", "properties", "plist", "strings", "xcconfig",
     "entitlements", "editorconfig", "lock", "diff", "patch", "rst", "adoc", "asciidoc", "org", "tex", "bib", "sty", "cls", "srt", "vtt", "ics", "vcf", "po", "pot", "xsd", "xsl", "xslt", "dtd", "wsdl", "rss", "atom", "opml",

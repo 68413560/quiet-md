@@ -156,7 +156,7 @@ pub struct Meta {
     /// A Markdown file, edited as Markdown.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub markdown: bool,
-    /// 本机文件: a Markdown file opened where it is, outside the library.
+    /// 本机文件: a file (Markdown, a PDF, code) opened where it is, outside the library.
     /// The library never moves, trashes or deletes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
@@ -191,8 +191,8 @@ impl Meta {
     /// A `.pdf` (#715): its pages shown, the file never written or read as text.
     pub fn pdf(&self) -> bool { self.kind.is_doc() && !self.markdown && is_pdf_name(self.file_name()) }
     /// A code or text file (T68): its page a code editor over the pane, which writes the file itself
-    /// (`text_file`); titled by its whole name. A 本机文件 that is not Markdown is one whatever its name.
-    pub fn code(&self) -> bool { self.kind.is_doc() && !self.markdown && self.folder.is_none() && (self.local() || is_code_name(self.file_name())) }
+    /// (`text_file`); titled by its whole name. A 本机文件 that is neither Markdown nor a PDF is one whatever its name.
+    pub fn code(&self) -> bool { self.kind.is_doc() && !self.markdown && self.folder.is_none() && (self.local() && !self.pdf() || is_code_name(self.file_name())) }
     /// A page standing for a file never read as a document: a PDF, code.
     pub fn raw(&self) -> bool { self.pdf() || self.code() }
     /// Only ever in 阅读模式: an `.html`, a `.pdf`.
@@ -4271,7 +4271,7 @@ impl Store {
     /// Where a 本机文件 is.
     pub fn local_path(&self, id: &str) -> Option<PathBuf> { self.index.get(id)?.path.as_ref().map(PathBuf::from) }
 
-    /// 打开 a Markdown file where it is (本机文件): its document id, the one
+    /// 打开 a file where it is (本机文件): its document id, the one
     /// it already has when it was opened before. A file inside the library
     /// is the library's document.
     pub fn open_local(&mut self, path: &std::path::Path) -> Result<String> {
@@ -4299,7 +4299,7 @@ impl Store {
         }
         if self.flat { self.require_markdown_format()?; }
         let id = uuid::Uuid::new_v4().to_string();
-        // Markdown as a page, anything else in the code editor (`Meta::code`).
+        // Markdown as a page, a PDF as its pages (`Meta::pdf`), anything else in the code editor (`Meta::code`).
         let markdown = path.file_name().and_then(|n| n.to_str()).and_then(DocKind::of_name).is_some_and(|(_, md)| md);
         // Made and changed as the file was, not when it was first opened here.
         let (made, changed) = crate::vfs::file_times(&path).unwrap_or((t, t));
@@ -6103,6 +6103,25 @@ mod tests {
             assert!(s.load_for_edit(&id, false).is_ok(), "{n}");
             assert_eq!(crate::vfs::read_to_string(&p).unwrap(), "x = 1\n");
         }
+    }
+
+    /// A PDF opened from outside is a PDF's page, not the code editor's; taken off the list, its file stays.
+    #[test]
+    fn pdf_opened_from_outside() {
+        let lib = Lib::new("pdf-outside");
+        let out = crate::vfs::TestDir::new("pdf-outside-dir");
+        crate::vfs::create_dir_all(out.path()).unwrap();
+        let p = out.path().join("报告.PDF");
+        crate::vfs::write(&p, b"%PDF-1.7\n\xff\xfe").unwrap();
+        let mut s = lib.open();
+        let id = s.open_local(&p).unwrap();
+        let e = s.list().into_iter().find(|e| e.id == id).unwrap();
+        assert!(e.meta.pdf() && !e.meta.code() && e.meta.only_read() && e.meta.local());
+        assert_eq!(e.title, "报告");
+        assert!(s.load_for_edit(&id, false).is_ok());
+        assert_eq!(s.open_local(&p).unwrap(), id);
+        s.delete(&id, None).unwrap();
+        assert_eq!(crate::vfs::read(&p).unwrap(), b"%PDF-1.7\n\xff\xfe");
     }
 
     /// A folder of very many files (a repository) is listed in good time.

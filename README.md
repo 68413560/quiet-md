@@ -76,11 +76,11 @@ Boards are a whiteboard ported from Excalidraw: shapes, arrows that stay attache
 
 ### Organize in real folders
 
-The sidebar groups your top-level folders, and the sort button at its top orders every folder's pages by manual order, title, date created, last modified, last visited or kind, while a folder can keep an order of its own. Open one and its page shows subfolders as stacks of their pages, and the list view sorts by any column. Add any folder on your computer with **Add Folder** and it is used where it is. Hold a note over a folder and it opens for you; folders go inside folders, pages and folders move between top-level folders, and every move can be undone. Pin notes to the top of the sidebar, search every title and line from the search icon or `⌘ J`, and find and replace within a note, with regular expressions if you like. Deleted notes wait in the Trash for as many days as you choose. A Markdown file opened on its own is edited in its own window, right where it is.
+The sidebar groups your top-level folders, and the sort button at its top orders every folder's pages by manual order, title, date created, last modified, last visited or kind, while a folder can keep an order of its own. Open one and its page shows subfolders as stacks of their pages, and the list view sorts by any column. Add any folder on your computer with **Add Folder** and it is used where it is. Hold a note over a folder and it opens for you; folders go inside folders, pages and folders move between top-level folders, and every move can be undone. Pin notes to the top of the sidebar, search every title and line from the search icon or `⌘ J`, and find and replace within a note, with regular expressions if you like. Deleted notes wait in the Trash for as many days as you choose. PDFs and code files are listed beside your notes. A folder can wear a colour or a picture as its cover, a card-note folder keeps quick notes as cards, and a gallery shows a folder's pictures. A file opened on its own gets its own window, right where it is.
 
 ### Bring your notes
 
-To edit a single Markdown file in place on macOS, select it in Finder and choose **Open With › Quiet**. To make Quiet the default for that file type, choose **Get Info › Open with › Quiet › Change All**.
+On the desktop Quiet opens Markdown, PDFs, and code and text files (over 200 file extensions) right where they are: choose **Open With › Quiet** in Finder, **Open with › Quiet** in File Explorer, or Quiet in your Linux file manager. PDFs are read, annotated, filled in and edited; code is highlighted, edited and saved in its own encoding. Quiet never makes itself the default: on macOS, choose **Get Info › Open with › Quiet › Change All** if you want it to be.
 
 Import from Another App… (in the File menu) finds your Obsidian, Logseq, iA Writer and Typora libraries and SiYuan workspaces on this computer and copies them in, leaving the originals alone. Obsidian `[[wikilinks]]` keep working: click one to open the note it points to. Later, drag Markdown files and folders onto a folder's page or straight into a sidebar folder. Notes go out again as Markdown or PDF, or straight to the printer.
 
@@ -103,7 +103,7 @@ The `quiet` command line tool lets an AI agent (Claude Code, Codex and others) r
 ## Roadmap
 
 - [x] Rich documents: headings, lists, callouts, tables, columns, code, math, images and files
-- [x] Markdown files, opened and edited in place
+- [x] Markdown, PDF, code and text files, opened and edited in place
 - [x] Boards: hand-drawn diagrams and sketches, inside notes or on their own
 - [x] Open any folder in place, side by side in the sidebar
 - [x] Import from Obsidian, Logseq, SiYuan (its databases as data tables), Typora, iA Writer and any Markdown folder

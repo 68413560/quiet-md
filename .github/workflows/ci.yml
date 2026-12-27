@@ -63,9 +63,9 @@ jobs:
     if: needs.gate.outputs.full == 'true'
     # Exercise AppKit and Metal on macOS; Windows checks run separately.
     runs-on: macos-15
-    # Packaging is two fat-LTO `dist` builds (Apple Silicon, then Intel), close to an hour each since
-    # 2026-12-06 (the codebase grew); with the tests that is about 2.5 hours, and 90 / 120 cut it off.
-    timeout-minutes: 180
+    # Tests and the Apple Silicon package took 143 minutes on 2026-12-27. Allow time
+    # for the second fat-LTO build (Intel), Rosetta checks and both package self-tests.
+    timeout-minutes: 300
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:

@@ -887,9 +887,9 @@ impl SettingsView {
                 // 网页搜索 opens the selection in the browser; which site is the
                 // user's habit, so it is a preference rather than a constant.
                 row(tr("网页搜索", "Web search"), desc(tr("选中文字后「网页搜索」用哪个网站。", "Which site “Web search” opens the selected text in.")), {
-                    let sel = match p.search_engine.as_str() { "baidu" => 1, "bing" => 2, "duckduckgo" => 3, _ => 0 };
-                    self.select("search-engine", vec!["Google", tr("百度", "Baidu"), "Bing", "DuckDuckGo"], sel,
-                        |w, i, cx| w.set_pref(|p| p.search_engine = ["", "baidu", "bing", "duckduckgo"][i].into(), cx), cx)
+                    let sel = match p.search_engine.as_str() { "baidu" => 1, "bing" => 2, "duckduckgo" => 3, "kagi" => 4, _ => 0 };
+                    self.select("search-engine", vec!["Google", tr("百度", "Baidu"), "Bing", "DuckDuckGo", "Kagi"], sel,
+                        |w, i, cx| w.set_pref(|p| p.search_engine = ["", "baidu", "bing", "duckduckgo", "kagi"][i].into(), cx), cx)
                 }).into_any_element(),
             ]).collect()))
             .into_any_element()
@@ -1024,7 +1024,7 @@ impl SettingsView {
                         |w, i, cx| { if let Err(e) = w.store.set_assets_beside(i == 0) { log::warn!("图片存放位置: {e}"); } cx.notify(); }, cx)).into_any_element(),
             ]))
             .child(group("group-comments", Some(tr("评论", "Comments")), vec![
-                row(tr("评论栏", "Comments pane"), desc(tr("需要时打开：文档不再自动展开评论栏，点顶栏的评论按钮打开；鼠标停在评论的文字上可以快速查看。", "When needed: documents don’t open the pane on their own; the Comments button in the top bar opens it. Rest the pointer on commented text for a quick look.")),
+                row(tr("评论栏", "Comments pane"), desc(tr("需要时打开：文档和 PDF 不再自动展开评论栏。文档点顶栏的评论按钮打开，PDF 点页面右上角的评论按钮；在文档里，鼠标停在评论的文字上可以快速查看。", "When needed: documents and PDFs don’t open the pane on their own. The Comments button opens it: in the top bar for a document, at the top right of the page for a PDF. In a document, rest the pointer on commented text for a quick look.")),
                     segmented("pref-comment-pane", &[tr("始终显示", "Always"), tr("需要时打开", "When needed")], usize::from(p.comment_pane == "demand"),
                         |w, i, cx| w.set_pref(|p| p.comment_pane = if i == 1 { "demand".into() } else { String::new() }, cx), cx)).into_any_element(),
             ]))
@@ -1085,6 +1085,10 @@ impl SettingsView {
         div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
             .child(div().w_full().flex().flex_col().gap(px(crate::design::geo().section_gap))
                 .child(group("group-appearance", None, [
+                    (!cfg!(mobile)).then(|| row(tr("窗口布局", "Window layout"),
+                        Some(format!("{}  ·  {}", tr("三栏在目录和正文之间显示笔记列表", "Three columns adds a note list beside the editor"), crate::shortcuts::hint("workspace::ToggleLayout", "⌘ + ⇧ + \\")).into()),
+                        segmented("window-layout", &[tr("双栏", "Two columns"), tr("三栏", "Three columns")], usize::from(prefs().three_pane),
+                            |w, i, cx| w.set_pref(|p| p.three_pane = i == 1, cx), cx)).into_any_element()),
                     Some(row(tr("外观", "Appearance"), None, {
                         let at = match prefs().appearance.as_str() { "light" => 1, "dark" => 2, _ => 0 };
                         segmented("appearance", &[tr("跟随系统", "System"), tr("浅色", "Light"), tr("深色", "Dark")], at,

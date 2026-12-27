@@ -76,6 +76,9 @@ pub struct Settings {
     /// Dragged sidebar width; `None` is the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
+    /// Dragged width of 三栏's middle column (its notes); `None` is the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes_width: Option<f32>,
     /// 搜索's dialog as last dragged, width and height; `None` is the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_size: Option<[f32; 2]>,

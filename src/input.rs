@@ -131,6 +131,7 @@ pub struct TextField {
     /// Draw no caret even when focused (a field that takes keys before it
     /// looks focused, like the emoji search).
     pub hide_caret: bool,
+    pub caret_color: Option<Hsla>,
     /// 平滑光标 (#806): the caret on its way, as the page's (caret_glide.rs).
     glide: crate::rich_text::caret_glide::CaretGlide,
     selecting: bool,
@@ -230,6 +231,7 @@ impl TextField {
             tab_events: false,
             shift_newline: false,
             hide_caret: false,
+            caret_color: None,
             glide: Default::default(),
             selecting: false,
             pointer_hidden: false,
@@ -585,7 +587,7 @@ impl TextField {
 
     /// Move the caret a line up (`-1`) or down; past the first/last line it
     /// goes to the start/end.
-    fn move_line(&mut self, dir: f32, cx: &mut Context<Self>) {
+    pub(crate) fn move_line(&mut self, dir: f32, cx: &mut Context<Self>) {
         let target = {
             let cache = self.cache.borrow();
             let Some(l) = cache.get(&self.id) else { return };
@@ -620,6 +622,12 @@ impl TextField {
             return self.move_line(1., cx);
         }
         cx.emit(TextFieldEvent::Down);
+    }
+
+    /// The caret where the window's `p` is, once the field has been laid out: it was opened by a click there.
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    pub fn caret_to(&mut self, p: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, move |f, _, cx| { let i = f.index_for(p); f.select_range(i..i, cx) });
     }
 
     fn index_for(&self, p: Point<Pixels>) -> usize {
@@ -902,6 +910,7 @@ impl Render for TextField {
             cache: self.cache.clone(),
             secondary: Vec::new(),
             secondary_ends: Vec::new(),
+            caret_color: self.caret_color,
             show_caret: focused && !self.hide_caret && self.sel.is_empty(),
             block_caret: false,
             line_select: false,

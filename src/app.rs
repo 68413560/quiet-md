@@ -1347,7 +1347,7 @@ impl Workspace {
         let modified = meta.as_ref().map_or_else(crate::time::now, |m| m.modified);
         let width = meta.as_ref().and_then(|m| m.width);
         let pinned = meta.as_ref().is_some_and(|m| !m.catalogue_closed);
-        let pinned = if cfg!(mobile) { pinned } else { crate::prefs::prefs().outline_pinned.unwrap_or(pinned) };
+        let pinned = if cfg!(mobile) { pinned } else { crate::prefs::prefs().outline_at_open(pinned) };
         let html_path = meta.as_ref().filter(|m| m.html()).and_then(|_| self.store.file_path(id));
         let pdf_path = meta.as_ref().filter(|m| m.pdf()).and_then(|_| self.store.file_path(id));
         let code_path = meta.as_ref().filter(|m| m.code()).and_then(|_| self.store.file_path(id));
@@ -1441,6 +1441,7 @@ impl Workspace {
             EditorEvent::CloudPick(record, keep) => { let (r, k) = (record.clone(), *keep); cx.defer_in(window, move |w, _, cx| w.resolve_conflict(r, k, cx)); }
             EditorEvent::Leave => cx.defer_in(window, |this, window, cx| this.leave_board(window, cx)),
             EditorEvent::Catalogue(pinned) => {
+                if !cfg!(mobile) && crate::prefs::prefs().outline_open { return; }
                 if !cfg!(mobile) { this.set_pref(|p| p.outline_pinned = Some(*pinned), cx); }
                 if let Some(id) = this.current.clone() {
                     if let Some(e) = this.entries.edit().iter_mut().find(|e| e.id == id) {

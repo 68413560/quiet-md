@@ -151,7 +151,7 @@ impl Workspace {
     /// A document's first page in miniature (`FolderPage::thumb_page`). `pad`: its margin.
     pub(crate) fn thumb_page(&self, e: &Entry, pad: f32, cx: &App) -> gpui::Div {
         let thumb = self.thumb(e, cx);
-        crate::folder_page::thumb_page_with(e, &thumb, pad, 0., crate::folder_page::GRID_ROOM)
+        crate::folder_page::thumb_page_with(e, &thumb, pad, 0., crate::folder_page::GRID_ROOM, crate::folder_page::THUMB_TITLE)
     }
 
     /// Only one file in flight per window. Keep it in the queue until it lands, so a

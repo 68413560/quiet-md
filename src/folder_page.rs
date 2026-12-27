@@ -1402,13 +1402,20 @@ mod thumb_color_tests {
     }
 }
 
-/// `indent`: room before the title for 批量管理's checkbox; `h`: the card's height (a table file's grid is drawn to it).
-pub(crate) fn thumb_page_with(e: &Entry, thumb: &Thumb, pad: f32, indent: f32, h: f32) -> Div {
+/// A miniature's title where nothing says otherwise (`thumb_page_with`).
+pub(crate) const THUMB_TITLE: f32 = 14.;
+/// A page nothing was written on, not even its title.
+fn thumb_blank(e: &Entry, thumb: &Thumb) -> bool {
+    // saved, it has an empty line
+    let blank = |b: &crate::model::Block| b.kind == BlockKind::Text && b.text.text.trim().is_empty() && b.children.is_empty();
+    e.meta.kind.is_doc() && thumb.blocks.iter().all(blank) && e.title.trim().is_empty()
+}
+/// `indent`: room before the title for 批量管理's checkbox; `h`: the card's height (a table file's grid is drawn to it);
+/// `title`: its size. Over `THUMB_TITLE` (a document's own card) it stands apart, the words under it quieter.
+pub(crate) fn thumb_page_with(e: &Entry, thumb: &Thumb, pad: f32, indent: f32, h: f32, title: f32) -> Div {
     // A PDF: its first page is the card's whole face, no title over it (the maintainer, 2026-12-27).
     if let Some(face) = pdf_cover::face(&thumb.blocks, if pad < 18. { 10. } else { 18. }) { return face }
-    // saved, a page nothing was written on has an empty line
-    let blank = |b: &crate::model::Block| b.kind == BlockKind::Text && b.text.text.trim().is_empty() && b.children.is_empty();
-    if e.meta.kind.is_doc() && thumb.blocks.iter().all(blank) && e.title.trim().is_empty() {
+    if thumb_blank(e, thumb) {
             div()
                 .size_full()
                 .flex()
@@ -1419,9 +1426,14 @@ pub(crate) fn thumb_page_with(e: &Entry, thumb: &Thumb, pad: f32, indent: f32, h
                 .child(div().mt(px(4.)).text_size(px(14.)).line_height(px(22.)).text_color(Theme::text_placeholder()).child(crate::l10n::text("空白文档")))
         } else {
             let mut p = div().size_full().p(px(pad)).overflow_hidden().flex().flex_col();
-            p = p.child(div().flex_none().flex().items_start().gap(px(6.)).mb(px(8.)).pl(px(indent))
-                .when_some(e.icon.as_ref(), |d, emoji| d.child(div().flex_none().text_size(px(14.)).line_height(px(20.)).child(emoji.clone())))
-                .child(div().min_w_0().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::BOLD).child(e.title.clone())));
+            let (apart, line) = (title > THUMB_TITLE, title + 6.);
+            // Two lines, cut here by the letters' rough widths (`line_clamp` alone ends mid-letter with no "…"); a card is 5:6.
+            let mut room = 2. * (h * 5. / 6. - 2. * pad - indent - if e.icon.is_some() { line } else { 0. }) / title - 2.;
+            let cut = e.title.char_indices().find(|(_, c)| { room -= if c.is_ascii() { 0.6 } else { 1. }; room < 0. }).map(|(i, _)| i).filter(|_| apart);
+            let name = cut.map_or_else(|| e.title.clone(), |i| format!("{}…", e.title[..i].trim_end()));
+            p = p.child(div().flex_none().flex().items_start().gap(px(6.)).mb(px(if apart { 16. } else { 8. })).pl(px(indent))
+                .when_some(e.icon.as_ref(), |d, emoji| d.child(div().flex_none().text_size(px(title)).line_height(px(line)).child(emoji.clone())))
+                .child(div().min_w_0().text_size(px(title)).line_height(px(line)).font_weight(FontWeight::BOLD).when(apart, |d| d.line_clamp(2)).child(name)));
             // Code: its first lines; its title alone until they are read.
             if e.meta.code() {
                 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -1435,15 +1447,16 @@ pub(crate) fn thumb_page_with(e: &Entry, thumb: &Thumb, pad: f32, indent: f32, h
             }
             // A 数据库: its grid's top-left, the rows the card has room for.
             if e.meta.kind == crate::doc_kind::DocKind::Table {
-                return p.children(thumb.blocks.first().and_then(|b| thumb.grids.get(&b.id)).map(|g| g.element(bs::scale(), h - pad - 28.)));
+                return p.children(thumb.blocks.first().and_then(|b| thumb.grids.get(&b.id)).map(|g| g.element(bs::scale(), h - pad - 14. - title)));
             }
             // a PDF with no cover: its title, and why
             if let Some(why) = pdf_cover::missing(&thumb.blocks) { return p.child(why) }
+            let mut words = div().flex_none().flex().flex_col().when(apart, |d| d.opacity(0.82));
             for (i, block) in thumb.blocks.iter().enumerate() {
                 let (mt, _) = bs::gap(&block.kind);
                 let prev = if i == 0 { 0. } else { bs::gap(&thumb.blocks[i - 1].kind).1 };
-                p = p.child(div().flex_none().mt(px(mt.max(prev) * bs::scale())).child(thumb_block(block, 0, None, false, thumb)));
+                words = words.child(div().flex_none().mt(px(mt.max(prev) * bs::scale())).child(thumb_block(block, 0, None, false, thumb)));
             }
-            p
+            p.child(words)
         }
 }

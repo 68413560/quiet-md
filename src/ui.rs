@@ -255,14 +255,16 @@ pub(crate) fn squircle_path(b: Bounds<Pixels>, radius: f32, i: f32, mut pb: Path
 }
 
 /// A squircle-cornered fill (see `squircle_points`).
-pub fn squircle_surface(radius: f32, color: Hsla) -> Div {
+pub fn squircle_surface(radius: f32, color: impl Into<Background>) -> Div {
+    let color = color.into();
     div().relative().child(canvas(|b, _, _| b, move |_, b, window, _| {
         if let Some(p) = squircle_path(b, radius, 0., PathBuilder::fill()) { window.paint_path(p, color); }
     }).absolute().inset_0())
 }
 
 /// A `width` line along the inside of the squircle edge.
-pub fn squircle_outline(radius: f32, width: f32, color: Hsla) -> impl IntoElement {
+pub fn squircle_outline(radius: f32, width: f32, color: impl Into<Background>) -> impl IntoElement {
+    let color = color.into();
     canvas(|b, _, _| b, move |_, b, window, _| {
         if let Some(p) = squircle_path(b, radius, width / 2., PathBuilder::stroke(px(width))) { window.paint_path(p, color); }
     }).absolute().inset_0()

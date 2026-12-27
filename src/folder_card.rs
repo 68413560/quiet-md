@@ -356,7 +356,7 @@ pub(crate) fn glass_in(o: Point<Pixels>, p: &Pose, coat: &Coat, window: &mut Win
     // The whole folder's shadow sits under the front.
     let lift = -p.lift / 4.;
     window.paint_drop_shadows(Bounds::new(pt(6., yr + 10.), size(px(w - 12.), px(h - yr - 10.))), Corners::all(px(r)),
-        &[BoxShadow { color: theme::rgbaf(0, 0, 0, if theme::dark() { 0.35 } else { 0.06 + 0.04 * lift }), offset: point(px(0.), px(8. + 6. * lift)), blur_radius: px(22. + 10. * lift), spread_radius: px(-2.), inset: false }]);
+        &[BoxShadow { color: theme::rgbaf(0, 0, 0, if theme::dark() { 0.18 } else { 0.03 + 0.04 * lift }), offset: point(px(0.), px(8. + 6. * lift)), blur_radius: px(22. + 10. * lift), spread_radius: px(-2.), inset: false }]);
     let mut pb = PathBuilder::fill();
     edge(&mut pb);
     pb.line_to(pt(w, h - r));

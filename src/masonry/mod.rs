@@ -75,6 +75,18 @@ impl PageView {
     pub(crate) fn icon(self) -> &'static str { match self { Self::Grid => "view-grid", Self::List => "view-list", Self::Masonry => "view-masonry", Self::Table => "doc-table" } }
 }
 
+/// The shape of a 卡片笔记夹's cards in 宫格 (the maintainer, 2026-12-27).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CardShape { Wide, #[default] Square, Tall }
+impl CardShape {
+    pub(crate) const ALL: [CardShape; 3] = [Self::Wide, Self::Square, Self::Tall];
+    pub(crate) fn key(self) -> &'static str { match self { Self::Wide => "4:3", Self::Square => "1:1", Self::Tall => "3:4" } }
+    pub(crate) fn of(key: &str) -> Option<Self> { Self::ALL.into_iter().find(|s| s.key() == key) }
+    pub(crate) fn label(self) -> &'static str { match self { Self::Wide => tr("横向 4:3", "Landscape 4:3"), Self::Square => tr("方形 1:1", "Square 1:1"), Self::Tall => tr("竖向 3:4", "Portrait 3:4") } }
+    /// Height over width.
+    pub(crate) fn tall(self) -> f32 { match self { Self::Wide => 3. / 4., Self::Square => 1., Self::Tall => 4. / 3. } }
+}
+
 /// A folder's view and its 瀑布流 settings as kept on disk; what is unset is the default.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct Look {
@@ -86,6 +98,9 @@ pub(crate) struct Look {
     pub(crate) gap: Option<f32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) deep: bool,
+    /// `CardShape::key`, for a 卡片笔记夹 in 宫格.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) shape: Option<String>,
     /// 表格 (文件夹表): its views, as `folder::views_json` writes them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     table: Option<String>,

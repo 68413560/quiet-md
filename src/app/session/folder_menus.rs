@@ -60,6 +60,7 @@ impl Workspace {
                 return self.tidy_pictures(&folder, window, cx)
             }
             SortAct::View(folder, v) => self.set_page_view(&folder, v, cx),
+            SortAct::Shape(folder, s) => self.folder_page.update(cx, |p, _| p.set_wall_shape(&folder, s)),
             SortAct::Col(c) => {
                 self.folder_page.update(cx, |p, _| {
                     let hidden = &mut p.hidden_cols;

@@ -43,11 +43,16 @@ const HINT_ROOM: f32 = 20.;
 /// The least a written card is: three lines, so one with a few words is still a card, not a strip
 /// (the maintainer, 2026-12-27). One of a picture alone is as tall as the picture.
 const CARD_H: f32 = 104.;
-/// A card's text at most, about 24 lines, so one long note never takes a column to itself; the rest
+/// A card in 宫格, the blank one too, `tall` times as high as it is wide, up to a height that a few
+/// wide columns don't outgrow. What doesn't fit fades out at rest and scrolls inside while it is written.
+fn cell_h(w: f32, tall: f32) -> f32 { (w * tall).min(400.).round() }
+/// The foot of the blank cell, kept clear of its text for the hint.
+const CELL_HINT: f32 = 32.;
+/// A card's text at most, 16 lines, so one long note never takes a column to itself; the rest
 /// shows when it is opened.
-const FOLD: f32 = 600.;
+const FOLD: f32 = 16. * 24.;
 /// Folded only when that hides a few lines, not one.
-const FOLD_ROOM: f32 = 100.;
+const FOLD_ROOM: f32 = 50.;
 /// Text on the wall, and on the one card shown large.
 const TEXT: f32 = 15.;
 const BIG_TEXT: f32 = 17.;
@@ -93,6 +98,8 @@ pub(crate) struct CardWall {
     cards: Rc<Vec<Entry>>,
     from: (u64, Option<String>, Option<String>),
     sort: SortSpec,
+    /// 宫格: every card one size, this many times as high as wide.
+    grid: Option<f32>,
     /// Where the blank card and the one opened were drawn, for files dragged over them.
     spots: Rc<std::cell::Cell<[Option<Bounds<Pixels>>; 2]>>,
     /// Files are over the blank card.
@@ -107,7 +114,6 @@ pub(crate) struct CardWall {
     heights: FxHashMap<String, High>,
     reading: Option<Task<()>>,
     failed: FxHashMap<String, u64>,
-    deal: layout::Deal,
     springs: FxHashMap<String, Spring<4>>,
     last: Option<web_time::Instant>,
     laid: Vec<(String, [f32; 4])>,
@@ -160,6 +166,8 @@ fn paper() -> Hsla { color::card() }
 
 /// A card's corner: a folder page's card's.
 const RADIUS: f32 = 32.;
+/// Far enough in from a card's edges for a square corner to lie within its round one.
+const FOOT: f32 = 10.;
 /// The ring round a card under the pointer, or being written on.
 const RING: f32 = 3.;
 
@@ -214,7 +222,7 @@ impl CardWall {
     pub(crate) fn new(store: SharedStore, cx: &mut Context<Self>) -> Self {
         CardWall {
             store, focus: cx.focus_handle().tab_stop(true), folder: String::new(), big: false, blank: None, edit: None, cards: Default::default(), from: (u64::MAX, None, None),
-            sort: NEWEST, spots: Default::default(), files_over: false, made: Default::default(), env: None, width: 0., fresh: None, faces: Default::default(), heights: Default::default(), reading: None, failed: Default::default(), deal: Default::default(),
+            sort: NEWEST, grid: None, spots: Default::default(), files_over: false, made: Default::default(), env: None, width: 0., fresh: None, faces: Default::default(), heights: Default::default(), reading: None, failed: Default::default(),
             springs: Default::default(), last: None, laid: vec![], scroll: ScrollHandle::new(), bar: Rc::new(crate::design::ScrollBar::corners(0., crate::design::scroll::WINDOW_R)), cursor: None, filter: None,
             follow: false, size: (false, 0, 0), grab: false, click: None, tick: 0,
         }
@@ -238,6 +246,18 @@ impl CardWall {
         cx.notify();
     }
 
+    /// A press beside the cards, the page's header too: the caret nowhere (the maintainer, 2026-12-27).
+    /// The card opened is put away; what is on the blank one stays there, ⌘↩ makes it a card. The
+    /// arrows and Enter still work.
+    pub(crate) fn blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.big { return }
+        self.put_away(false, cx);
+        self.save(true, cx);
+        (self.cursor, self.grab) = (None, false);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     /// The keys left where they are for now: the wall's name is being typed.
     pub(crate) fn wait(&mut self) { self.grab = false; }
 
@@ -246,7 +266,6 @@ impl CardWall {
         self.folder = folder.to_string();
         self.from = (u64::MAX, None, None);
         self.cards = Default::default();
-        self.deal = layout::Deal::new(self.sort != NEWEST);
         self.springs.clear();
         self.laid.clear();
         (self.cursor, self.filter, self.last) = (None, None, None);
@@ -276,7 +295,7 @@ impl CardWall {
     }
 
     fn blank_rect(&self) -> [f32; 4] { [0., 0., self.columns().1, self.blank_h()] }
-    fn blank_h(&self) -> f32 { self.blank.as_ref().map_or(BLANK_H, |b| (b.h + HINT_ROOM).max(BLANK_H)) }
+    fn blank_h(&self) -> f32 { if let Some(tall) = self.grid { return cell_h(self.columns().1, tall) } self.blank.as_ref().map_or(BLANK_H, |b| (b.h + HINT_ROOM).max(BLANK_H)) }
     fn columns(&self) -> (usize, f32) { crate::masonry::layout::columns((self.width - SIDE * 2.).max(120.), CARD_W, GAP) }
 
     /// ⌘↩: this card put away, the next blank one under the caret.
@@ -329,11 +348,14 @@ impl CardWall {
     }
 
     /// What the page shows this frame: the wall's entries, the window's side of a card.
-    pub(crate) fn show(&mut self, entries: &Rc<Vec<Entry>>, sort: SortSpec, env: CardEnv, width: f32) {
+    pub(crate) fn show(&mut self, entries: &Rc<Vec<Entry>>, sort: SortSpec, grid: Option<f32>, env: CardEnv, width: f32) {
+        if self.grid != grid {
+            self.grid = grid;
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
         if self.sort != sort {
             self.sort = sort;
             self.from.0 = u64::MAX;
-            self.deal = layout::Deal::new(sort != NEWEST);
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
         let from = (env.entries.generation(), self.blank.as_ref().and_then(|b| b.id.clone()), self.filter.clone());
@@ -478,15 +500,17 @@ impl CardWall {
     fn card(&self, e: &Entry, i: usize, p: [f32; 4], full: f32, env: &CardEnv, inside: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let [x, y, w, h] = p;
         let paper = paper();
-        let folded = full > h + 1. && full > FOLD + PAD_Y * 2. + FOLD_ROOM;
+        let folded = full > h + 1. && if self.grid.is_some() { !self.pictures_only(&e.id) } else { full > FOLD + PAD_Y * 2. + FOLD_ROOM };
         let picked = self.cursor.as_deref() == Some(&e.id);
         let on = picked || env.menu.as_ref().is_some_and(|m| m.0 == e.id);
         let (id, id2, id3, id4) = (e.id.clone(), e.id.clone(), e.id.clone(), e.id.clone());
         let (arm, menu) = (env.to.clone(), env.to.clone());
         let clear = { let mut c = paper; c.a = 0.; c };
         let ring = on.then(|| if picked { color::ring() } else { Theme::ring_sheet() });
-        let inside = div().size_full().relative().child(inside)
-            .when(folded, |d| d.child(div().absolute().left_0().right_0().bottom_0().h(px(64.)).bg(linear_gradient(180., linear_color_stop(clear, 0.), linear_color_stop(paper, 0.8)))));
+        // a clip is square: what runs over ends within the round corners, a picture with its margin
+        let foot = if folded { FOOT } else if full > h + 1. { PAD_Y } else { 0. };
+        let inside = div().absolute().top_0().left_0().right_0().bottom(px(foot)).overflow_hidden().child(inside)
+            .when(folded, |d| d.child(div().absolute().left(px(FOOT)).right(px(FOOT)).bottom_0().h(px(64.)).bg(linear_gradient(180., linear_color_stop(clear, 0.), linear_color_stop(paper, 0.8)))));
         div().id(("wall-card", i)).group("wall-card").absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).cursor(CursorStyle::IBeam)
             .child(sheet_of("wall-card", ring, inside.into_any_element()))
             .on_mouse_down(MouseButton::Left, move |ev, window, cx| { cx.stop_propagation(); arm(CardAct::Arm(id.clone(), ev.position), window, cx) })
@@ -499,6 +523,8 @@ impl CardWall {
             .children(self.check(&id4, e, env, cx))
             .into_any_element()
     }
+
+    fn pictures_only(&self, id: &str) -> bool { self.faces.get(id).is_some_and(|f| !f.thumb.blocks.is_empty() && f.thumb.blocks.iter().all(|b| matches!(b.kind, BlockKind::Image { .. }))) }
 
     fn check(&self, _: &str, e: &Entry, env: &CardEnv, cx: &App) -> Option<AnyElement> {
         Some(div().absolute().top(px(8.)).right(px(8.)).child(env.batch.read(cx).card_check(e)?).into_any_element())
@@ -530,7 +556,6 @@ impl CardWall {
         let top = -f32::from(self.scroll.offset().y) - TOP;
         let first = self.blank_h();
         let near = |r: &[f32; 4]| r[1] + r[3] >= top - view_h && r[1] <= top + view_h * 2.;
-        let ids: Vec<&str> = cards.iter().map(|e| e.id.as_str()).collect();
         let mut placed;
         let mut rounds = 0;
         loop {
@@ -545,15 +570,14 @@ impl CardWall {
                 }).h;
                 if h > FOLD + PAD_Y * 2. + FOLD_ROOM { FOLD + PAD_Y * 2. } else { h }
             }).collect();
-            placed = self.deal.place(&ids, &hs, first, cols, col_w, GAP);
+            placed = if self.grid.is_some() { layout::grid(cards.len(), first, cols, col_w, GAP) } else { layout::rows(&hs, first, BLANK_H, cols, col_w, GAP) };
             let mut more = false;
             for (e, r) in cards.iter().zip(&placed.rects) {
                 if !near(r) || self.heights.get(&e.id).is_some_and(|k| k.measured && k.modified == e.meta.modified && k.w == col_w) { continue }
                 if self.faces.get(&e.id).is_none_or(|f| f.modified != e.meta.modified) && is_card(e) { continue }
                 let Some(mut el) = self.inside(e, col_w) else { continue };
                 let h = f32::from(el.layout_as_root(size(AvailableSpace::Definite(px(col_w)), AvailableSpace::MinContent), window, cx).height);
-                let pictures = self.faces.get(&e.id).is_some_and(|f| !f.thumb.blocks.is_empty() && f.thumb.blocks.iter().all(|b| matches!(b.kind, BlockKind::Image { .. })));
-                let h = if is_card(e) && !pictures { h.max(CARD_H) } else { h };
+                let h = if is_card(e) && !self.pictures_only(&e.id) { h.max(CARD_H) } else { h };
                 self.heights.insert(e.id.clone(), High { modified: e.meta.modified, w: col_w, h, measured: true });
                 more = true;
             }
@@ -609,7 +633,7 @@ impl CardWall {
         }
         self.read(want, cx);
         if moving { window.request_animation_frame(); }
-        let blank = (!self.big || self.edit.is_some()).then(|| self.sheet(true, col_w, first, false, cx)).flatten()
+        let blank = (!self.big || self.edit.is_some()).then(|| self.sheet(true, col_w, if self.grid.is_some() { first - CELL_HINT } else { first }, false, cx)).flatten()
             .map(|s| self.writing_box(true, [0., 0., col_w, first], s, window, cx));
         let area = div().relative().w_full().h(px(placed.height)).flex_none().children(els).children(blank);
         let filter = self.filter.clone().map(|t| div().flex_none().px(px(SIDE)).pb(px(8.)).flex().child(
@@ -724,7 +748,7 @@ impl Render for CardWall {
                 cx.stop_propagation();
                 t.escape(window, cx)
             }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|t, _, _, cx| { t.settle(cx); t.cursor = None; t.grab = true; cx.notify(); }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|t, _, window, cx| t.blur(window, cx)))
             .child(wall)
             .children(large)
             .into_any_element()

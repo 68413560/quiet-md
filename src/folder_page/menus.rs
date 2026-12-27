@@ -4,7 +4,7 @@
 use super::{COLS, Col, FolderPage, PageSort, SORT_ROW, SORT_SUB, SORTS, SortDir, SortSpec, in_sort_sub};
 use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover};
 use crate::l10n::tr;
-use crate::masonry::PageView;
+use crate::masonry::{CardShape, PageView};
 use crate::store::Entry;
 use gpui::{prelude::FluentBuilder, *};
 use std::rc::Rc;
@@ -24,6 +24,8 @@ pub(crate) enum SortAct {
     FolderSort(String, Option<SortSpec>),
     /// 显示's view for a folder's page.
     View(String, PageView),
+    /// A 卡片笔记夹's cards in 宫格.
+    Shape(String, crate::masonry::CardShape),
     /// 列表's column shown or hidden.
     Col(Col),
     /// 显示 shut.
@@ -177,15 +179,37 @@ impl FolderPage {
     /// it: what is written goes on top until this folder is told otherwise.
     pub(crate) fn wall_sort(&self, folder: &str) -> SortSpec { self.own_sort(folder).filter(|s| WALL_SORTS.contains(&s.field)).unwrap_or(crate::page_order::NEWEST) }
 
-    /// 显示 for the page of a 卡片笔记夹: it has the one view, so its order alone.
+    /// A 卡片笔记夹's view: 瀑布流, or 宫格 once picked there.
+    pub(crate) fn wall_view(&self, folder: &str) -> PageView { if self.masonry.look(folder).view.as_deref() == Some(PageView::Grid.key()) { PageView::Grid } else { PageView::Masonry } }
+
+    /// Its cards' shape in 宫格.
+    pub(crate) fn wall_shape(&self, folder: &str) -> CardShape { self.masonry.look(folder).shape.as_deref().and_then(CardShape::of).unwrap_or_default() }
+
+    pub(crate) fn set_wall_shape(&mut self, folder: &str, s: CardShape) { self.masonry.set_look(folder, true, |l| l.shape = (s != CardShape::default()).then(|| s.key().into())); }
+
+    /// The view picked for a 卡片笔记夹: its own alone, not what other folders open in.
+    pub(crate) fn set_wall_view(&mut self, folder: &str, v: PageView) { self.masonry.set_look(folder, true, |l| l.view = (v == PageView::Grid).then(|| v.key().into())); }
+
+    /// 显示 for the page of a 卡片笔记夹: its two views, and its order.
     pub(crate) fn wall_menu(&self, folder: &str, to: &OnSort) -> Popover {
         let now = self.wall_sort(folder);
         let (out, keys) = (to.clone(), to.clone());
         // its first order is kept as none of its own
         let pick = |spec: SortSpec| ask(to, SortAct::FolderSort(folder.to_string(), (spec != crate::page_order::NEWEST).then_some(spec)));
+        let current = self.wall_view(folder);
+        let view = |id: &'static str, label: &'static str, v: PageView| MenuItem::new(id).icon(v.icon()).label(label).checked(current == v).on_click(ask(to, SortAct::View(folder.to_string(), v)));
         let mut menu = Popover::new("view-menu").menu().w(px(crate::design::menu_w::SM))
             .on_mouse_down_out(move |_: &MouseDownEvent, window, cx| out(SortAct::CloseView, window, cx))
             .keyboard(move |window, cx| keys(SortAct::CloseView, window, cx))
+            .child(MenuLabel::new(tr("视图", "View")))
+            .child(view("wall-masonry", tr("瀑布流", "Masonry"), PageView::Masonry))
+            .child(view("wall-grid", tr("宫格", "Grid"), PageView::Grid))
+            .when(current == PageView::Grid, |m| {
+                let now = self.wall_shape(folder);
+                CardShape::ALL.into_iter().fold(m.child(MenuSeparator::new()).child(MenuLabel::new(tr("卡片比例", "Card shape"))), |m, s| m.child(
+                    MenuItem::new(SharedString::from(format!("wall-shape-{}", s.key()))).label(s.label()).checked(s == now).on_click(ask(to, SortAct::Shape(folder.to_string(), s)))))
+            })
+            .child(MenuSeparator::new())
             .child(MenuLabel::new(tr("排序", "Sort by")));
         for (index, field) in WALL_SORTS.into_iter().enumerate() {
             let spec = if field == now.field { now } else { SortSpec { field, dir: field.default_dir() } };

@@ -141,6 +141,7 @@ impl Workspace {
 
     /// The view picked in 显示 for folder page `folder`.
     pub(crate) fn set_page_view(&mut self, folder: &str, v: crate::masonry::PageView, cx: &mut App) {
+        if self.entries.iter().any(|e| e.id == folder && e.meta.wall) { return self.folder_page.update(cx, |p, _| p.set_wall_view(folder, v)) }
         if self.folder_page.update(cx, |p, _| p.set_page_view(folder, v)) { self.save_page_view(cx); }
     }
 

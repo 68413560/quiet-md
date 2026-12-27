@@ -329,11 +329,11 @@ impl Workspace {
     pub(crate) fn render_wall(&self, id: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let env = self.cards_env(cx);
         let entries = self.level_entries(Some(id), cx);
-        let sort = self.folder_page.read(cx).wall_sort(id);
+        let (sort, grid) = { let p = self.folder_page.read(cx); (p.wall_sort(id), (p.wall_view(id) == crate::masonry::PageView::Grid).then(|| p.wall_shape(id).tall())) };
         let w = self.pane_w(window);
         self.card_wall.update(cx, |wall, cx| {
             if wall.folder() != id { wall.arrive(id, cx); }
-            wall.show(&entries, sort, env, w);
+            wall.show(&entries, sort, grid, env, w);
         });
         div().flex_1().min_h_0().child(self.card_wall.clone()).into_any_element()
     }

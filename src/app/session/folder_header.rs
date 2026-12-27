@@ -4,7 +4,7 @@ use crate::app::Workspace;
 use crate::design::{Align, hang};
 use crate::folder_page::header::{HeaderAct, OnHeader, Open, TB_MORE};
 use crate::ui::TitleBarExt;
-use gpui::*;
+use gpui::{prelude::FluentBuilder, *};
 use std::rc::Rc;
 
 impl Workspace {
@@ -35,8 +35,9 @@ impl Workspace {
             create: self.create.read(cx).open_from("create-folder"),
             add: self.is_gallery(folder).then(crate::folder_page::add_label),
         };
-        let right = self.folder_page.read(cx).header_actions(if self.wall_open().is_some() { crate::masonry::PageView::Masonry } else { shown }, open, &to);
+        let right = self.folder_page.read(cx).header_actions(if self.wall_open().is_some() { self.folder_page.read(cx).wall_view(folder) } else { shown }, open, &to);
         crate::app::regions::page_header_with(self, left, 18., cx).child(div().w(px(16.)).flex_none())
+            .when(self.wall_open().is_some(), |d| d.on_mouse_down(MouseButton::Left, cx.listener(|w, _, window, cx| w.card_wall.update(cx, |c, cx| c.blur(window, cx)))))
             .children(self.folder_page.read(cx).pictures_open(folder).then(|| crate::design::Button::outline("page-tidy").sized(crate::design::ButtonSize::Sm).no_drag().mr(px(8.)).label(crate::folder_page::menus::tidy_label())
                 .on_click({ let to = to.clone(); move |_, window, cx| to(HeaderAct::Tidy, window, cx) })))
             .child(right).into_any_element()

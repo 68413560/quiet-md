@@ -314,6 +314,7 @@ pub(crate) fn still_text(id: BlockId, text: &RichText, spec: crate::rich_text::t
         cache: Default::default(),
         secondary: Vec::new(),
         secondary_ends: Vec::new(),
+        caret_color: None,
         show_caret: false,
         block_caret: false,
         line_select: false,

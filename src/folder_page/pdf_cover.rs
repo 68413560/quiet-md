@@ -24,6 +24,7 @@ pub(crate) struct Cover { pub path: PathBuf, pub ratio: f32 }
 pub(crate) enum Shown { Cover(Cover), Coming, Nothing(Why) }
 /// Why there is no cover.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(not(any(target_os = "macos", windows, target_os = "linux")), allow(dead_code))]
 pub(crate) enum Why { Locked, Broken, Away }
 
 #[derive(Default)]
@@ -114,7 +115,7 @@ pub(crate) fn fetch<T: 'static>(cx: &mut Context<T>) {
 }
 
 fn dir() -> PathBuf {
-    if cfg!(test) { return std::env::temp_dir().join("quiet-pdf-covers-test") }
+    if cfg!(test) { return fdl_core::vfs::temp_dir().join("quiet-pdf-covers-test") }
     fdl_core::app_dirs::data_local().unwrap_or_else(fdl_core::vfs::temp_dir).join("quiet.md").join("pdf-covers")
 }
 

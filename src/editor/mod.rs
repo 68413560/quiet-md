@@ -33,7 +33,9 @@ mod painter;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod pdf;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-pub(crate) use pdf::first_page as pdf_first_page;
+pub(crate) use pdf::{first_page as pdf_first_page, flush_all as flush_pdfs};
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+pub(crate) fn flush_pdfs(_: &mut gpui::App) {}
 mod place;
 #[cfg(not(any(mobile, target_family = "wasm")))]
 pub(crate) mod picgo;

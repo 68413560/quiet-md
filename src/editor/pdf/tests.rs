@@ -73,6 +73,12 @@ fn open(cx: &mut TestAppContext, p: &Path, wide: f32) -> (Entity<Editor>, Entity
         e.cat_pinned = true;
         e
     }));
+    // Apply the same Ctrl bindings as shortcuts::init, without loading personal shortcuts.
+    cx.update(|_, cx| if !cx.platform_info().is_mac() {
+        let keys = crate::shortcuts::for_pc(cx.key_bindings().borrow().bindings().cloned().collect());
+        cx.clear_key_bindings();
+        cx.bind_keys(keys);
+    });
     cx.simulate_resize(size(px(wide), px(800.)));
     draw(&mut cx);
     let v = cx.update(|_, cx| editor.read(cx).pdf.clone()).expect("the reader");
@@ -369,7 +375,7 @@ fn words_and_notes_are_written(cx: &mut TestAppContext) {
     cx.simulate_event(MouseUpEvent { position: at, modifiers: Modifiers::default(), button: MouseButton::Left, click_count: 2 });
     draw(&mut cx);
     cx.update(|_, cx| assert!(v.read(cx).edit.words.is_some()));
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("again");
     cx.update(|_, cx| assert_eq!(v.read(cx).edit.words.as_ref().map(|w| w.field.read(cx).text.clone()).as_deref(), Some("again")));
     // a click elsewhere ends it
@@ -412,7 +418,7 @@ fn words_selected_are_commented(cx: &mut TestAppContext) {
     let (_d, p) = Dir::with(&book(&pages(2)));
     let (_e, v, mut cx) = open(cx, &p, 1200.);
     cx.update(|window, cx| window.focus(&v.read(cx).focus.clone(), cx));
-    let say = |cx: &mut VisualTestContext| { cx.simulate_keystrokes("cmd-a"); cx.update(|window, cx| v.update(cx, |v, cx| v.comment_selection(window, cx))); draw(cx) };
+    let say = |cx: &mut VisualTestContext| { cx.simulate_keystrokes("secondary-a"); cx.update(|window, cx| v.update(cx, |v, cx| v.comment_selection(window, cx))); draw(cx) };
     // put away without a word, nothing is marked and the words stay selected
     say(&mut cx);
     cx.simulate_keystrokes("escape");
@@ -429,26 +435,34 @@ fn words_selected_are_commented(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_line_is_taken_off_by_the_same_key(cx: &mut TestAppContext) {
+fn a_line_is_taken_off_by_the_same_key(cx: &mut TestAppContext) { check_line_toggle(cx) }
+
+#[gpui::test]
+fn a_line_is_taken_off_by_the_same_key_on_pc(cx: &mut TestAppContext) {
+    cx.set_platform_info(gpui::PlatformInfo { os: gpui::OperatingSystem::Linux, target: gpui::PlatformTarget::Native });
+    check_line_toggle(cx);
+}
+
+fn check_line_toggle(cx: &mut TestAppContext) {
     let (_d, p) = Dir::with(&book(&pages(1)));
     let (_e, v, mut cx) = open(cx, &p, 1200.);
     cx.update(|window, cx| window.focus(&v.read(cx).focus.clone(), cx));
     let kinds = |p: &Path| on_disk(p).iter().map(|m| m.kind.clone()).collect::<Vec<_>>();
-    cx.simulate_keystrokes("cmd-a cmd-u");
+    cx.simulate_keystrokes("secondary-a secondary-u");
     draw(&mut cx);
     // nothing but the line: it isn't picked, the words aren't selected
     cx.update(|_, cx| assert!(v.read(cx).edit.picked.is_none() && v.read(cx).sel.is_none()));
-    cx.simulate_keystrokes("cmd-a cmd-shift-x");
+    cx.simulate_keystrokes("secondary-a secondary-shift-x");
     draw(&mut cx);
     assert_eq!(kinds(&p), ["Underline", "StrikeOut"]);
-    cx.simulate_keystrokes("cmd-a cmd-u");
+    cx.simulate_keystrokes("secondary-a secondary-u");
     draw(&mut cx);
     assert_eq!(kinds(&p), ["StrikeOut"]);
     // of a few words in it: the rest keeps it
     let all = on_disk(&p)[0].quads.clone();
     let (a, b) = (spot(&v, &mut cx, 0, all[0].x0 + 1., (all[0].y0 + all[0].y1) / 2.), spot(&v, &mut cx, 0, (all[0].x0 + all[0].x1) / 2., (all[0].y0 + all[0].y1) / 2.));
     drag(&mut cx, &[a, b]);
-    cx.simulate_keystrokes("cmd-shift-x");
+    cx.simulate_keystrokes("secondary-shift-x");
     draw(&mut cx);
     let m = on_disk(&p);
     assert_eq!((m.len(), m[0].quads.len()), (1, all.len()));
@@ -604,7 +618,7 @@ fn the_page_s_own_words_and_pictures_are_changed(cx: &mut TestAppContext) {
     press(&mut cx, at(r), 1);
     draw(&mut cx);
     cx.update(|_, cx| assert!(v.read(cx).content.typing.is_some()));
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_input("Quite other words");
     cx.simulate_keystrokes("escape");
     draw(&mut cx);
@@ -761,7 +775,15 @@ fn when_it_was_said() {
 
 /// Copied, cut, put down again, made twice and moved together: by keys, by the menu, several at once.
 #[gpui::test]
-fn what_is_picked_is_copied_and_several_go_together(cx: &mut TestAppContext) {
+fn what_is_picked_is_copied_and_several_go_together(cx: &mut TestAppContext) { check_selection_keys(cx) }
+
+#[gpui::test]
+fn what_is_picked_is_copied_and_several_go_together_on_pc(cx: &mut TestAppContext) {
+    cx.set_platform_info(gpui::PlatformInfo { os: gpui::OperatingSystem::Windows, target: gpui::PlatformTarget::Native });
+    check_selection_keys(cx);
+}
+
+fn check_selection_keys(cx: &mut TestAppContext) {
     let was = book(&pages(3));
     let (_d, p) = Dir::with(&was);
     let (_e, v, mut cx) = open(cx, &p, 1200.);
@@ -775,23 +797,23 @@ fn what_is_picked_is_copied_and_several_go_together(cx: &mut TestAppContext) {
         draw(&mut cx);
     }
     // one copied and put down again: beside itself, picked
-    cx.simulate_keystrokes("cmd-c");
+    cx.simulate_keystrokes("secondary-c");
     draw(&mut cx);
-    cx.simulate_keystrokes("cmd-v");
+    cx.simulate_keystrokes("secondary-v");
     draw(&mut cx);
     let m = on_disk(&p);
     assert_eq!(m.len(), 3);
     assert!((m[2].rect.x0 - m[1].rect.x0 - 18.).abs() < 0.6 && (m[2].rect.y0 - m[1].rect.y0 - 18.).abs() < 0.6, "{:?} {:?}", m[1].rect, m[2].rect);
     assert_eq!(picked(&v, &mut cx), Some((0, m[2].index)));
     // made twice, and cut: the clipboard's is put where it was
-    cx.simulate_keystrokes("cmd-d");
+    cx.simulate_keystrokes("secondary-d");
     draw(&mut cx);
     assert_eq!(on_disk(&p).len(), 4);
     let last = on_disk(&p)[3].rect;
-    cx.simulate_keystrokes("cmd-x");
+    cx.simulate_keystrokes("secondary-x");
     draw(&mut cx);
     assert_eq!(on_disk(&p).len(), 3);
-    cx.simulate_keystrokes("cmd-v");
+    cx.simulate_keystrokes("secondary-v");
     draw(&mut cx);
     assert!((on_disk(&p)[3].rect.x0 - last.x0).abs() < 0.6, "{last:?}");
     // all of them, moved in one step and taken back in one
@@ -841,18 +863,18 @@ fn what_is_picked_is_copied_and_several_go_together(cx: &mut TestAppContext) {
     let mut png = std::io::Cursor::new(vec![]);
     image::RgbaImage::from_pixel(40, 20, image::Rgba([255, 0, 0, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
     cx.write_to_clipboard(gpui::ClipboardItem { entries: vec![gpui::ClipboardEntry::Image(gpui::Image::from_bytes(gpui::ImageFormat::Png, png.into_inner()))] });
-    cx.simulate_keystrokes("cmd-v");
+    cx.simulate_keystrokes("secondary-v");
     draw(&mut cx);
     assert_eq!(held(&p).images.len(), 1);
     cx.update(|_, cx| assert!(v.read(cx).picture().is_some()));
     // all of the page's, copied and put down: every one of them twice
     cx.dispatch_action(super::k::SelectAll);
     cx.update(|_, cx| assert_eq!(v.read(cx).content_picked().len(), words + 1));
-    cx.simulate_keystrokes("cmd-c");
+    cx.simulate_keystrokes("secondary-c");
     draw(&mut cx);
     let said = cx.read_from_clipboard().and_then(|c| c.text()).unwrap_or_default();
     assert!(said.contains("Page 1 begins here"), "{said}");
-    cx.simulate_keystrokes("cmd-v");
+    cx.simulate_keystrokes("secondary-v");
     draw(&mut cx);
     assert_eq!(held(&p).images.len(), 2);
     cx.update(|_, cx| assert_eq!(v.read(cx).content_picked().len(), words + 1));
@@ -868,7 +890,7 @@ fn what_is_picked_is_copied_and_several_go_together(cx: &mut TestAppContext) {
     assert!((now.images[0].rect.x0 - first.images[0].rect.x0).abs() < 0.1 && (now.images[0].rect.y0 - first.images[0].rect.y0).abs() < 0.1);
     // words from elsewhere
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("From elsewhere".into()));
-    cx.simulate_keystrokes("cmd-v");
+    cx.simulate_keystrokes("secondary-v");
     draw(&mut cx);
     assert!(held(&p).words.iter().any(|w| w.text.contains("From elsewhere")), "{:?}", held(&p).words.iter().map(|w| &w.text).collect::<Vec<_>>());
     // back to the very bytes it was

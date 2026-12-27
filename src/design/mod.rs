@@ -20,6 +20,8 @@ pub mod badge;
 pub mod button;
 pub mod calendar;
 pub mod card;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+pub mod code;
 pub mod control;
 #[cfg(test)]
 mod contract;

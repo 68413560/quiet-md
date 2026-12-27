@@ -1344,6 +1344,7 @@ impl Workspace {
         let pinned = if cfg!(mobile) { pinned } else { crate::prefs::prefs().outline_pinned.unwrap_or(pinned) };
         let html_path = meta.as_ref().filter(|m| m.html()).and_then(|_| self.store.file_path(id));
         let pdf_path = meta.as_ref().filter(|m| m.pdf()).and_then(|_| self.store.file_path(id));
+        let code_path = meta.as_ref().filter(|m| m.code()).and_then(|_| self.store.file_path(id));
         // 锁定 (lock_ui.rs): read-only whatever the mode, its board in view mode, its table taking no edits
         let locked = self.store.lock_of(id).is_some();
         let editor = cx.new(|cx| {
@@ -1358,6 +1359,7 @@ impl Workspace {
             e.table_file = meta.as_ref().is_some_and(|m| m.kind == crate::doc_kind::DocKind::Table || m.obsidian_base());
             e.html_file = html_path;
             e.pdf_file = pdf_path;
+            e.code_file = code_path;
             if e.html_file.is_some() { e.html_source = self.store.loaded_html(id); }
             if let Some(m) = &meta {
                 e.created = m.created;
@@ -1394,6 +1396,8 @@ impl Workspace {
             EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
             EditorEvent::Unlock => if let Some(id) = this.current.clone() { if this.store.lock_of(&id) == Some(crate::store::LockedBy::Own) { this.set_locked(&id, false, window, cx) } else { crate::lock_ui::refuse(&this.store, &id, this.window, cx); } },
             EditorEvent::Info(info) => this.set_info_row(*info),
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            EditorEvent::SaveCode => { this.save_code(cx); }
             EditorEvent::Save => {
                 if !this.flush(cx) { this.confirm = Some(Confirm::SaveFailed); cx.notify(); }
             }
@@ -2138,6 +2142,7 @@ impl Workspace {
     pub(crate) fn flush_in_use(&mut self, cx: &mut Context<Self>) -> bool {
         // One on another thread lands first: this save then starts from what it wrote.
         self.finish_save_job(cx);
+        if !self.save_code(cx) { return false }
         let cards = self.card_wall.update(cx, |w, cx| w.flush(cx));
         let Some((id, ed)) = self.save_target(true, cx) else { return cards };
         let doc = &ed.read(cx).core.doc;
@@ -2146,6 +2151,18 @@ impl Workspace {
         let since = self.dirty_since.and_then(|t| web_time::SystemTime::now().checked_sub(t.elapsed()));
         let r = self.store.with(Some(&id), |s| s.save_editor_naming_later_since(&id, doc, since));
         self.after_saving(&id, &ed, row, r, true, cx) && cards
+    }
+
+    /// The open code file, written where it is now; true when nothing of it is left to write. The page itself says why not.
+    pub(crate) fn save_code(&mut self, cx: &mut Context<Self>) -> bool {
+        #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+        if let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) && ed.read(cx).code_file.is_some() {
+            self.settle_tree_writes(cx);
+            let path = self.store.file_path(&id);
+            return ed.update(cx, |e, cx| e.save_code(path, cx))
+        }
+        let _ = cx;
+        true
     }
 
     /// What a save of the open page writes, when it has one to write (`unsaved`): the table
@@ -2342,6 +2359,8 @@ impl Workspace {
             }
         } else {
             let Some(id) = self.current.clone() else { return };
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            if let Some(ed) = &self.editor { ed.update(cx, |e, cx| e.drop_code(cx)); }
             // The edits given up stay in 版本历史 (#488): the file changed elsewhere meanwhile, say.
             if self.unsaved && let Some(ed) = &self.editor { let _ = self.store.with(Some(&id), |s| { s.keep_unsaved(&id, &ed.read(cx).core.doc); Ok(()) }); }
             match self.store.load_for_edit(&id, false) {
@@ -2375,6 +2394,14 @@ impl Workspace {
 
     pub(crate) fn save_failed_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ed) = &self.editor else { return };
+        #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+        if let Some(r) = ed.clone().update(cx, |e, cx| e.code_copy(cx)) {
+            match r {
+                Ok(_) => { self.confirm = None; self.entries.set(self.store.list()); self.sort(cx); self.resolve_save_failed(false, window, cx) }
+                Err(e) => { self.status = SaveStatus::Failed(e); self.confirm = Some(Confirm::SaveFailed); cx.notify() }
+            }
+            return
+        }
         let mut doc = ed.read(cx).core.doc.clone();
         doc.title = crate::model::RichText::plain(format!("{}{}", doc.title.text, crate::l10n::tr("（恢复副本）", " (recovered copy)")));
         match self.store.create_from(&doc) {

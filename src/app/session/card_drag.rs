@@ -233,7 +233,7 @@ impl Workspace {
         // The first listing still running: Markdown files and folders open where they are, as from the Finder.
         if self.store.loading() {
             self.folder_page.update(cx, |p, _| p.folders.file_drop = None);
-            let open: Vec<_> = paths.into_iter().filter(|p| p.fs_is_dir() || crate::local_files::is_markdown_path(p)).collect();
+            let open: Vec<_> = paths.into_iter().filter(|p| p.fs_is_dir() || crate::local_files::opens_in_place(p)).collect();
             if open.is_empty() { self.still_loading(cx); } else { self.open_paths(&open, crate::local_files::Landing::Tab, window, cx); }
             return;
         }

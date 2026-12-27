@@ -377,7 +377,7 @@ impl CardWall {
         let (mut eqnos, mut grids, mut budget) = (Default::default(), Default::default(), 40);
         let numbers = crate::editor::equation_numbers(doc);
         let blocks = thumb_blocks(&blocks, &mut budget, 0, &numbers, &mut eqnos, &mut grids);
-        Face { modified, thumb: Rc::new(ThumbContent { blocks, eqnos, grids, has_subpages: false, tables: vec![], listed: (0, 0), boxes: Default::default() }), used: self.tick }
+        Face { modified, thumb: Rc::new(ThumbContent { blocks, eqnos, grids, has_subpages: false, tables: vec![], listed: (0, 0), boxes: Default::default(), #[cfg(any(target_os = "macos", windows, target_os = "linux"))] cover: None }), used: self.tick }
     }
 
     /// The faces of `want` read off the main thread, a batch at a time.

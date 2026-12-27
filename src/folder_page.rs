@@ -11,6 +11,8 @@ mod text_preview;
 pub(crate) mod header;
 mod loose;
 mod pdf_cover;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+pub(crate) mod code_cover;
 mod pictures;
 mod masonry_page;
 pub(crate) mod menus;
@@ -73,7 +75,10 @@ type Grids = HashMap<crate::model::BlockId, Rc<crate::table::still::Thumb>>;
 /// stamp it was built against; the same pair needs no new look at the page's siblings.
 pub(crate) struct ThumbContent { pub(crate) blocks: Vec<crate::model::Block>, pub(crate) eqnos: EquationNumbers, pub(crate) grids: Grids, pub(crate) has_subpages: bool, pub(crate) tables: Vec<String>, pub(crate) listed: (u64, u64),
     /// Where the to-dos' boxes were drawn, for a 卡片墙's card, whose boxes are ticked there.
-    pub(crate) boxes: TodoBoxes }
+    pub(crate) boxes: TodoBoxes,
+    /// A code file's first lines, its card's whole face.
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    pub(crate) cover: Option<Rc<code_cover::Cover>> }
 pub(crate) type TodoBoxes = Rc<RefCell<HashMap<crate::model::BlockId, Bounds<Pixels>>>>;
 pub(crate) type Thumb = Rc<ThumbContent>;
 
@@ -686,8 +691,8 @@ impl FolderPage {
         let mut stamp = rustc_hash::FxHasher::default();
         e.meta.modified.hash(&mut stamp);
         crate::prefs::feishu().hash(&mut stamp);
-        // a 数据库's rows live in its file, saved apart from the index: its time is the card's too
-        let file_time = (e.meta.kind == crate::doc_kind::DocKind::Table).then(|| store.file_path(&e.id).and_then(|p| modified(&p))).flatten();
+        // a 数据库's rows live in its file, saved apart from the index, as code does: its time is the card's too
+        let file_time = (e.meta.kind == crate::doc_kind::DocKind::Table || e.meta.code()).then(|| store.file_path(&e.id).and_then(|p| modified(&p))).flatten();
         file_time.hash(&mut stamp);
         // and a page's embedded tables: a row changed there redraws the card
         let cached_tables = self.thumbs.borrow().get(&e.id).map(|(_, t, _)| tables_time(&t.tables)).unwrap_or(0);
@@ -708,7 +713,7 @@ impl FolderPage {
                 if q.len() >= 128 { q.remove(0); }
                 q.push((e.clone(), entries.generation()));
             }
-            return self.thumbs.borrow().get(&e.id).map(|(_, t, _)| t.clone()).unwrap_or_else(|| Rc::new(ThumbContent { blocks: vec![], eqnos: HashMap::new(), grids: HashMap::new(), has_subpages: false, tables: vec![], listed: (0, 0), boxes: Default::default() }));
+            return self.thumbs.borrow().get(&e.id).map(|(_, t, _)| t.clone()).unwrap_or_else(|| Rc::new(ThumbContent { blocks: vec![], eqnos: HashMap::new(), grids: HashMap::new(), has_subpages: false, tables: vec![], listed: (0, 0), boxes: Default::default(), #[cfg(any(target_os = "macos", windows, target_os = "linux"))] cover: None }));
         }
         // Building the whole library tree for each new card stalls a grid. Only a child-page
         // list needs it, either to check a cached list or to fill one just read.
@@ -727,7 +732,7 @@ impl FolderPage {
             cached_tables.hash(&mut full_stamp);
             if *m == full_stamp.finish() {
                 *used = web_time::Instant::now();
-                *t = Rc::new(ThumbContent { blocks: t.blocks.clone(), eqnos: t.eqnos.clone(), grids: t.grids.clone(), has_subpages: true, tables: t.tables.clone(), listed, boxes: Default::default() });
+                *t = Rc::new(ThumbContent { blocks: t.blocks.clone(), eqnos: t.eqnos.clone(), grids: t.grids.clone(), has_subpages: true, tables: t.tables.clone(), listed, boxes: Default::default(), #[cfg(any(target_os = "macos", windows, target_os = "linux"))] cover: None });
                 return t.clone();
             }
             list = Some((children, children_stamp));
@@ -779,7 +784,9 @@ impl FolderPage {
             tt.hash(&mut base);
             (entries.generation(), base.finish())
         } else { listed };
-        let t: Thumb = Rc::new(ThumbContent { blocks, eqnos, grids, has_subpages, tables, listed, boxes: Default::default() });
+        let t: Thumb = Rc::new(ThumbContent { blocks, eqnos, grids, has_subpages, tables, listed, boxes: Default::default(),
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            cover: e.meta.code().then(|| store.file_path(&e.id)).flatten().map(|p| code_cover::of(&p)) });
         // A failed read (mid-write by another process, still in iCloud) is not
         // remembered: the card would stay blank until the document changes.
         if !read { return t; }
@@ -1415,6 +1422,12 @@ pub(crate) fn thumb_page_with(e: &Entry, thumb: &Thumb, pad: f32, indent: f32, h
             p = p.child(div().flex_none().flex().items_start().gap(px(6.)).mb(px(8.)).pl(px(indent))
                 .when_some(e.icon.as_ref(), |d, emoji| d.child(div().flex_none().text_size(px(14.)).line_height(px(20.)).child(emoji.clone())))
                 .child(div().min_w_0().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::BOLD).child(e.title.clone())));
+            // Code: its first lines; its title alone until they are read.
+            if e.meta.code() {
+                #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+                if let Some(c) = &thumb.cover { return p.child(code_cover::draw(c)) }
+                return p
+            }
             // A 画板: its board, drawn to fit the rest of the card.
             if e.meta.kind == crate::doc_kind::DocKind::Board {
                 let board = thumb.blocks.iter().find_map(|b| match &b.kind { BlockKind::Board(bd) => Some(bd.clone()), _ => None }).unwrap_or_default();

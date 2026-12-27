@@ -24,7 +24,7 @@ use crate::disk::{Flush, hold_dataless, in_cloud, not_written, placeholder_only,
 use crate::disk::sync_file;
 #[cfg(test)]
 use crate::disk::SYNCED_WRITES;
-use crate::doc_kind::{DocKind, is_pdf_name, read_only_name};
+use crate::doc_kind::{DocKind, is_code_name, is_listed_name, is_pdf_name, read_only_name};
 use crate::library_paths::FORMAT;
 use crate::links;
 use web_time::UNIX_EPOCH;
@@ -190,11 +190,16 @@ impl Meta {
     pub fn obsidian_base(&self) -> bool { self.kind.is_doc() && !self.markdown && crate::table::obsidian_base::is_base_name(self.file_name()) }
     /// A `.pdf` (#715): its pages shown, the file never written or read as text.
     pub fn pdf(&self) -> bool { self.kind.is_doc() && !self.markdown && is_pdf_name(self.file_name()) }
+    /// A code or text file (T68): its page a code editor over the pane, which writes the file itself
+    /// (`text_file`); titled by its whole name. A 本机文件 that is not Markdown is one whatever its name.
+    pub fn code(&self) -> bool { self.kind.is_doc() && !self.markdown && self.folder.is_none() && (self.local() || is_code_name(self.file_name())) }
+    /// A page standing for a file never read as a document: a PDF, code.
+    pub fn raw(&self) -> bool { self.pdf() || self.code() }
     /// Only ever in 阅读模式: an `.html`, a `.pdf`.
     pub fn only_read(&self) -> bool { self.html() || self.pdf() }
-    /// A page of another program's file that Quiet reads and never writes: an `.html`, a `.base`, a `.pdf`.
-    pub fn read_only_file(&self) -> bool { self.kind.is_doc() && !self.markdown && read_only_name(self.file_name()) }
-    fn file_name(&self) -> &str { base_name(self.path.as_deref().unwrap_or(&self.rel)) }
+    /// A page whose file the store never writes: an `.html`, a `.base`, a `.pdf`, code.
+    pub fn read_only_file(&self) -> bool { self.kind.is_doc() && !self.markdown && (read_only_name(self.file_name()) || self.code()) }
+    pub fn file_name(&self) -> &str { base_name(self.path.as_deref().unwrap_or(&self.rel)) }
     /// An older build's 收藏 is 置顶 (the maintainer, 2026-11-26): the next
     /// write says `pinned` and drops `starred`, so taking it again changes nothing.
     pub(crate) fn take_star(&mut self) { if self.starred > 0 { if !self.pinned { self.pinned_at = self.starred; } self.pinned = true; self.starred = 0; } }
@@ -204,8 +209,8 @@ impl Meta {
 /// A 数据表 file, by its name.
 fn table_file(p: &Path) -> bool { p.file_name().and_then(|n| n.to_str()).and_then(DocKind::of_name).is_some_and(|k| k.0 == DocKind::Table) }
 
-/// A PDF, by its name.
-fn pdf_file(p: &Path) -> bool { p.file_name().and_then(|n| n.to_str()).is_some_and(is_pdf_name) }
+/// A PDF or code, by its name: listed and opened without being read (`Meta::raw`).
+fn raw_file(p: &Path) -> bool { p.file_name().and_then(|n| n.to_str()).is_some_and(|n| is_pdf_name(n) || is_code_name(n)) }
 
 fn catalogue_closed_default() -> bool { true }
 
@@ -635,14 +640,14 @@ pub const OFF_THREAD_BYTES: u64 = 1 << 20;
 pub struct MarkdownLoad { path: PathBuf, title: String, base: Option<PathBuf> }
 
 /// A grid card reads its file without borrowing the library or establishing an editor baseline.
-pub struct PreviewLoad { path: PathBuf, title: String, base: Option<PathBuf>, kind: DocKind, markdown: bool, html: bool }
+pub struct PreviewLoad { path: PathBuf, title: String, base: Option<PathBuf>, kind: DocKind, markdown: bool, html: bool, raw: bool }
 pub struct ReadPreview { path: PathBuf, text: String, doc: Document }
 
 impl PreviewLoad {
     pub fn run(self) -> Result<ReadPreview> {
-        let text = Store::read_page_text(&self.path)?;
+        let text = Store::read_page_text(&self.path, self.raw)?;
         let doc = if self.kind == DocKind::Board { crate::whiteboard::parse_file(&text, &self.title)? }
-            else if pdf_file(&self.path) { crate::doc_kind::pdf_doc(&self.title, &self.path) }
+            else if self.raw { crate::doc_kind::pdf_doc(&self.title, &self.path) }
             else if self.html {
                 let mut doc = crate::html_page::read(&text, "", self.path.parent());
                 doc.title = crate::model::RichText::plain(self.title);
@@ -969,7 +974,7 @@ fn load_json<T: serde::de::DeserializeOwned + Default>(path: &std::path::Path, w
 /// A JSON file as another copy of the app left it, if it can be read right now.
 /// The entries of `.quiet/index.json` for files of kinds this build does not know.
 fn foreign_of(disk: &DiskIndex) -> DiskIndex {
-    disk.iter().filter(|(k, _)| !k.ends_with('/') && !k.split('/').any(unlisted_part) && DocKind::of_name(k).is_none())
+    disk.iter().filter(|(k, _)| !k.ends_with('/') && !k.split('/').any(unlisted_part) && !is_listed_name(base_name(k)))
         .map(|(k, a)| (k.clone(), a.clone())).collect()
 }
 
@@ -1026,7 +1031,7 @@ fn checked_trash(mut entries: HashMap<String, Trashed>) -> HashMap<String, Trash
 /// this build lists: not hidden, and of a kind it knows.
 fn listed(key: &str) -> bool {
     let rel = key.trim_end_matches('/');
-    !(rel.is_empty() || rel.split('/').any(unlisted_part) || (!key.ends_with('/') && DocKind::of_name(rel).is_none()))
+    !(rel.is_empty() || rel.split('/').any(unlisted_part) || (!key.ends_with('/') && !is_listed_name(base_name(rel))))
 }
 
 /// A path segment of an index key that is never listed: empty, hidden (`.`, `..`), or
@@ -1046,7 +1051,7 @@ fn derive_tree(index: &mut HashMap<String, Meta>) {
         if m.folder.is_some() { m.folder = Some(name); }
         else {
             (m.kind, m.markdown) = DocKind::of_name(&name).unwrap_or_default();
-            m.name = m.named_by_file().then(|| stem_of(&name).to_string());
+            m.name = m.named_by_file().then(|| if m.code() { name.clone() } else { stem_of(&name).to_string() });
         }
         let up = parent_rel(&m.rel);
         m.parent = (!up.is_empty()).then(|| folders.get(up).cloned()).flatten();
@@ -1056,7 +1061,7 @@ fn derive_tree(index: &mut HashMap<String, Meta>) {
 /// A doc file's extension in the library: the one it has (`.markdown`, `.MD` …), else its kind's.
 fn ext_of(m: &Meta) -> &str {
     let name = base_name(&m.rel);
-    match name.rsplit_once('.') { Some((_, e)) if DocKind::of_name(name) == Some((m.kind, m.markdown)) => e, _ => m.kind.ext(m.markdown) }
+    match name.rsplit_once('.') { Some((_, e)) if m.code() || DocKind::of_name(name) == Some((m.kind, m.markdown)) => e, None if m.code() => "", _ => m.kind.ext(m.markdown) }
 }
 
 impl Store {
@@ -2286,13 +2291,15 @@ impl Store {
 
     /// A `.pdf` (`Meta::pdf`).
     pub fn is_pdf(&self, id: &str) -> bool { self.index.get(id).is_some_and(Meta::pdf) }
+    /// A PDF or code (`Meta::raw`).
+    fn is_raw(&self, id: &str) -> bool { self.index.get(id).is_some_and(Meta::raw) }
 
     /// Preview the same revision as the reader, including after an external edit.
     pub fn loaded_html(&self, id: &str) -> Option<std::sync::Arc<str>> {
         if !self.is_html(id) { return None }
         self.loaded.borrow().get(id).map(|s| s.as_str().into())
     }
-    /// A page nothing here writes: an `.html`, a `.base`, a `.pdf` (`Meta::read_only_file`).
+    /// A page the store never writes: an `.html`, a `.base`, a `.pdf`, code (`Meta::read_only_file`).
     pub fn is_read_only_file(&self, id: &str) -> bool { self.index.get(id).is_some_and(Meta::read_only_file) }
 
     /// The folder of a 本机文件, which its images are relative to.
@@ -2310,7 +2317,7 @@ impl Store {
     fn markdown_title(&self, id: &str) -> String {
         let Some(m) = self.index.get(id) else { return String::new() };
         match &m.path {
-            Some(p) => std::path::Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+            Some(p) => { let p = std::path::Path::new(p); (if m.code() { p.file_name() } else { p.file_stem() }).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
             None => m.name.clone().unwrap_or_default(),
         }
     }
@@ -2380,7 +2387,7 @@ impl Store {
         if self.kind(id) == DocKind::Table { return Ok(crate::table::file_doc(&self.markdown_title(id), &self.index[id].rel)); }
         // an Obsidian Base: a table of its folder's pages, as its views say (the editor reads them)
         if self.index.get(id).is_some_and(Meta::obsidian_base) { return Ok(crate::table::file_doc(&self.markdown_title(id), &self.index[id].rel)); }
-        if self.is_pdf(id) { return Ok(crate::doc_kind::pdf_doc(&self.markdown_title(id), &self.path(id))); }
+        if self.is_raw(id) { return Ok(crate::doc_kind::pdf_doc(&self.markdown_title(id), &self.path(id))); }
         if self.is_html(id) {
             // named by its file, as a Markdown page is
             let mut doc = crate::html_page::read(text, "", self.path(id).parent());
@@ -2404,12 +2411,12 @@ impl Store {
     pub fn preview_load(&self, id: &str) -> Option<PreviewLoad> {
         let m = self.index.get(id)?;
         if m.kind == DocKind::Table || m.obsidian_base() { return None }
-        Some(PreviewLoad { path: self.path(id), title: self.markdown_title(id), base: self.base(id), kind: m.kind, markdown: m.markdown, html: self.is_html(id) })
+        Some(PreviewLoad { path: self.path(id), title: self.markdown_title(id), base: self.base(id), kind: m.kind, markdown: m.markdown, html: self.is_html(id), raw: m.raw() })
     }
 
     pub fn finish_preview(&self, id: &str, read: ReadPreview) -> Result<Document> {
         anyhow::ensure!(self.index.contains_key(id) && self.path(id) == read.path, "文档在读取时被移动或删除了");
-        if self.kind(id) == DocKind::Board || self.is_html(id) || self.is_pdf(id) { return Ok(read.doc) }
+        if self.kind(id) == DocKind::Board || self.is_html(id) || self.is_raw(id) { return Ok(read.doc) }
         if self.is_markdown(id) { return Ok(self.markdown_after_parse(id, &read.text, read.doc)) }
         Ok(self.xml_after_parse(id, &read.text, read.doc))
     }
@@ -2862,7 +2869,7 @@ impl Store {
         let taken: HashSet<String> = self.index.values().filter(|m| !m.local() && parent_rel(&m.rel) == dir).map(|m| m.rel.to_lowercase()).collect();
         for n in 1.. {
             let stem = if n == 1 { base.to_string() } else { layout::numbered(base, n) };
-            let name = match ext { Some(e) => format!("{stem}.{e}"), None => stem };
+            let name = match ext.filter(|e| !e.is_empty()) { Some(e) => format!("{stem}.{e}"), None => stem };
             let rel = join_rel(dir, &name);
             let low = rel.to_lowercase();
             if own_rel.as_deref() == Some(low.as_str()) { return name; }
@@ -2930,8 +2937,8 @@ impl Store {
                 None => {
                     #[cfg(test)]
                     DOC_READS.with(|n| n.set(n.get() + 1));
-                    // a 数据表 is not text: its words come from the file's cells; nor is a PDF, listed by its name
-                    let (table, pdf) = (table_file(&p), pdf_file(&p));
+                    // a 数据表 is not text: its words come from the file's cells; nor is a PDF or code, listed by its name
+                    let (table, pdf) = (table_file(&p), raw_file(&p) || self.is_raw(&id));
                     let Ok(text) = (if table || pdf { Ok(String::new()) } else { crate::vfs::read_to_string(&p) }) else { continue };
                     let doc = if table || pdf { Document::default() } else { self.parse_doc(&id, &text).unwrap_or_default() };
                     let body = if table { crate::table::block_text(&self.top_dir, &crate::table_model::TableRef::new(p.strip_prefix(&self.top_dir).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default())) } else { doc.plain_text() };
@@ -3183,8 +3190,9 @@ impl Store {
             let name = title.replace(['/', '\\', ':'], "_");
             let name = name.trim().trim_start_matches('.');
             if name.is_empty() { return Ok(()); }
-            let ext = old.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_else(|| "md".into());
-            let new = old.with_file_name(format!("{name}.{ext}"));
+            let ext = old.extension().map(|e| e.to_string_lossy().into_owned());
+            // code is titled by its whole name: an extension left out stays the one it had
+            let new = old.with_file_name(if m.code() && (ext.is_none() || Path::new(name).extension().is_some()) { name.to_string() } else { format!("{name}.{}", ext.unwrap_or_else(|| "md".into())) });
             if new == old || new.fs_try_exists()? { return Ok(()); }
             crate::vfs::rename(&old, &new)?;
             self.index.get_mut(id).unwrap().path = Some(new.to_string_lossy().into_owned());
@@ -3196,6 +3204,7 @@ impl Store {
             if m.folder.is_some() { m.folder = Some(title.to_string()); } else if m.named_by_file() { m.name = Some(title.to_string()); }
             return Ok(());
         }
+        if m.code() { return self.rename_code(id, title) }
         let base = file_name_for(title);
         if let Some(folder) = self.folder_of_note(id) { return self.follow_note_title(id, &folder, &base); }
         let rel = m.rel.clone();
@@ -3211,6 +3220,21 @@ impl Store {
             if ext.as_ref().map_or(to.as_str(), |_| stem_of(&to)) != base { return Ok(()); }
             to
         } else { free(self) };
+        self.relocate(&[(id.to_string(), join_rel(&dir, &to))])
+    }
+
+    /// Code is titled by its whole file name, so its extension changes with it; a name a folder would
+    /// not list (an extension left out, or one nothing here opens) keeps the old extension after it.
+    fn rename_code(&mut self, id: &str, title: &str) -> Result<()> {
+        let m = &self.index[id];
+        let (rel, was) = (m.rel.clone(), ext_of(m).to_string());
+        let mut name = file_name_for(title);
+        if !is_listed_name(&name) && !was.is_empty() { name = format!("{name}.{was}"); }
+        anyhow::ensure!(is_listed_name(&name), "文件名需要带扩展名，例如 .txt");
+        if name == base_name(&rel) { return Ok(()) }
+        let dir = parent_rel(&rel).to_string();
+        let (stem, ext) = match name.rsplit_once('.') { Some((s, e)) if !s.is_empty() => (s.to_string(), e.to_string()), _ => (name, String::new()) };
+        let to = self.free_name(&dir, &stem, Some(&ext), Some(id));
         self.relocate(&[(id.to_string(), join_rel(&dir, &to))])
     }
 
@@ -3485,8 +3509,8 @@ impl Store {
                 None => {
                     #[cfg(test)]
                     DOC_READS.with(|n| n.set(n.get() + 1));
-                    // a 数据表 is not text: its words come from the file's cells; nor is a PDF, listed by its name
-                    let (table, pdf) = (table_file(&p), pdf_file(&p));
+                    // a 数据表 is not text: its words come from the file's cells; nor is a PDF or code, listed by its name
+                    let (table, pdf) = (table_file(&p), raw_file(&p) || self.is_raw(&id));
                     let Ok(text) = (if table || pdf { Ok(String::new()) } else { crate::vfs::read_to_string(&p) }) else { continue };
                     let doc = if table || pdf { Document::default() } else { self.parse_doc(&id, &text).unwrap_or_default() };
                     let body = if table { crate::table::block_text(&self.top_dir, &crate::table_model::TableRef::new(p.strip_prefix(&self.top_dir).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default())) } else { doc.plain_text() };
@@ -3666,14 +3690,14 @@ impl Store {
         let p = self.path(id);
         // a 数据表 is not text: the table reads its own file
         if self.kind(id) == DocKind::Table { anyhow::ensure!(p.fs_exists(), "数据库文件已不在原处，可能已被移动或删除"); return Ok(String::new()); }
-        Self::read_page_text(&p)
+        Self::read_page_text(&p, self.is_raw(id))
     }
 
-    fn read_page_text(p: &Path) -> Result<String> {
+    fn read_page_text(p: &Path, raw: bool) -> Result<String> {
         anyhow::ensure!(!crate::vfs::is_dataless(p), NOT_DOWNLOADED);
         anyhow::ensure!(!links::broken(p), links::GONE);
-        // a PDF is not text: there, or not
-        match if pdf_file(p) { crate::vfs::metadata(p).map(|_| String::new()) } else { crate::vfs::read_to_string(p) } {
+        // a PDF is not text, code not a document's: there, or not
+        match if raw { crate::vfs::metadata(p).map(|_| String::new()) } else { crate::vfs::read_to_string(p) } {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && crate::disk::placeholder(p).is_some_and(|ph| ph.fs_exists()) => {
                 if let Some(ph) = crate::disk::placeholder(p) { layout::download(&ph); }
                 anyhow::bail!(NOT_DOWNLOADED)
@@ -4160,7 +4184,9 @@ impl Store {
         let t = now();
         let dir = self.folder_rel(parent);
         let ext = ext_of(&self.index[src]).to_string();
-        let rel = join_rel(&dir, &self.free_name(&dir, &file_name_for(title), Some(&ext), None));
+        // code's title is its whole name: the copy's says what it is a copy of, then the extension once
+        let title = if self.index[src].code() && !ext.is_empty() { title.replacen(&format!(".{ext}"), "", 1) } else { title.to_string() };
+        let rel = join_rel(&dir, &self.free_name(&dir, &file_name_for(&title), Some(&ext), None));
         let from = self.path(src);
         self.index.insert(id.clone(), Meta { created: t, modified: t, opened: t, rel, ..Default::default() });
         derive_tree(&mut self.index);
@@ -4273,9 +4299,11 @@ impl Store {
         }
         if self.flat { self.require_markdown_format()?; }
         let id = uuid::Uuid::new_v4().to_string();
+        // Markdown as a page, anything else in the code editor (`Meta::code`).
+        let markdown = path.file_name().and_then(|n| n.to_str()).and_then(DocKind::of_name).is_some_and(|(_, md)| md);
         // Made and changed as the file was, not when it was first opened here.
         let (made, changed) = crate::vfs::file_times(&path).unwrap_or((t, t));
-        self.index.insert(id.clone(), Meta { created: made, modified: changed, opened: t, markdown: true, path: Some(key), ..Default::default() });
+        self.index.insert(id.clone(), Meta { created: made, modified: changed, opened: t, markdown, path: Some(key), ..Default::default() });
         if let Err(e) = self.save_index() { self.index.remove(&id); return Err(e); }
         Ok(id)
     }
@@ -4439,11 +4467,14 @@ impl Store {
 
     /// A trashed document's file, `<id>.xml` / `<id>.md`; a folder's, `<id>/`.
     fn trash_path(&self, id: &str) -> PathBuf {
-        let meta = self.trash.get(id).map(|t| &t.meta).or_else(|| self.index.get(id));
+        // by its name in the library: a record with a path elsewhere is no 本机文件 (`untrash`)
+        let meta = self.trash.get(id).map(|t| &t.meta).or_else(|| self.index.get(id)).map(|m| Meta { path: None, ..m.clone() });
         let dir = self.internal().join("trash");
-        match meta {
+        match &meta {
             Some(m) if m.folder.is_some() => dir.join(id),
-            m => dir.join(format!("{id}.{}", m.map_or("xml", ext_of))),
+            // code known by its whole name (`Makefile`, `go.mod`): under an extension that says it is code
+            Some(m) if m.code() && !is_code_name(&format!("x.{}", ext_of(m))) => dir.join(format!("{id}.txt")),
+            m => dir.join(format!("{id}.{}", m.as_ref().map_or("xml", ext_of))),
         }
     }
 
@@ -4509,7 +4540,9 @@ impl Store {
                     if let Some(id) = p.file_name().and_then(|s| s.to_str()) { on_disk.insert(id.to_string()); }
                     continue;
                 }
-                let Some((kind, markdown)) = p.file_name().and_then(|s| s.to_str()).and_then(DocKind::of_name) else { continue };
+                // (the 回收站's own list, before FORMAT 6, is no page)
+                if p.file_name().is_some_and(|n| n == "index.json") { continue }
+                let Some((kind, markdown)) = p.file_name().and_then(|s| s.to_str()).and_then(|n| DocKind::of_name(n).or_else(|| is_code_name(n).then_some((DocKind::Doc, false)))) else { continue };
                 let Some(id) = p.file_stem().and_then(|s| s.to_str()).map(str::to_string) else { continue };
                 if !safe_entry_id(&id) { continue; }
                 // FORMAT 6: a file whose record has not arrived yet waits for it.
@@ -4728,7 +4761,7 @@ impl Store {
     /// `<id>.<a kind's extension>`, or a folder `<id>`.
     fn unrecorded_trash(&self, id: &str) -> Vec<PathBuf> {
         crate::vfs::read_dir(self.internal().join("trash")).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| {
-            p.file_name().and_then(|s| s.to_str()).is_some_and(|n| n == id || n == format!("{id}.assets") || (DocKind::of_name(n).is_some() && stem_of(n) == id))
+            p.file_name().and_then(|s| s.to_str()).is_some_and(|n| n == id || n == format!("{id}.assets") || (is_listed_name(n) && stem_of(n) == id))
         }).collect()).unwrap_or_default()
     }
 
@@ -5992,6 +6025,81 @@ mod tests {
         assert_eq!(titles(&mut s), ["note", "top"]);
         crate::vfs::write(lib.0.join("attachments/b.pdf"), "%PDF").unwrap();
         assert_eq!(titles(&mut s), ["a", "attachments", "b", "note", "top"]);
+    }
+
+    /// Code (T68): listed under its whole name in the folders that hold it, never read or written by the store;
+    /// a rename changes its extension too, and a copy, 删除 and 恢复 keep its bytes.
+    #[test]
+    fn a_code_file_is_a_page_by_its_whole_name() {
+        let lib = Lib::new("code-page");
+        let s = lib.open();
+        for d in ["proj/src", "proj/node_modules/x"] { crate::vfs::create_dir_all(lib.0.join(d)).unwrap(); }
+        let bytes = b"fn main() {}\r\n\xff";
+        for p in ["proj/src/main.rs", "proj/Makefile", "proj/package.json", "proj/.env", "proj/node_modules/x/a.js", "proj/pic.png"] { crate::vfs::write(lib.0.join(p), bytes).unwrap(); }
+        crate::vfs::write(lib.0.join("note.md"), "x\n").unwrap();
+        drop(s);
+        let mut s = lib.open();
+        let titles = |s: &mut Store| { let mut t: Vec<String> = s.list().into_iter().map(|e| e.title).collect(); t.sort(); t };
+        assert_eq!(titles(&mut s), ["Makefile", "main.rs", "note", "package.json", "proj", "src"]);
+        let id = |s: &mut Store, t: &str| s.list().into_iter().find(|e| e.title == t).unwrap_or_else(|| panic!("{t}")).id;
+        let main = id(&mut s, "main.rs");
+        let m = s.index[&main].clone();
+        assert!(m.code() && !m.pdf() && !m.only_read() && m.read_only_file() && !s.can_have_children(&main));
+        let d = s.load_for_edit(&main, false).unwrap();
+        assert!(s.save(&main, &d).is_err() && s.convert(&main, true).is_err());
+        s.rename(&main, "lib.ts").unwrap();
+        assert_eq!(crate::vfs::read(lib.0.join("proj/src/lib.ts")).unwrap(), bytes);
+        s.rename(&main, "主程序").unwrap();
+        assert!(lib.0.join("proj/src/主程序.ts").fs_exists(), "an extension left out stays");
+        s.rename(&main, "lib.ts").unwrap();
+        let copy = s.duplicate(&main, "lib.ts 副本").unwrap();
+        assert_eq!(s.file_path(&copy).unwrap().file_name().unwrap(), "lib 副本.ts");
+        let make = id(&mut s, "Makefile");
+        for (i, p) in [(&copy, "proj/src/lib 副本.ts"), (&make, "proj/Makefile")] {
+            s.delete(i, None).unwrap();
+            assert!(!lib.0.join(p).fs_exists());
+            // the bin outlives the run
+            s.list();
+            s.restore(i).unwrap();
+            assert_eq!(crate::vfs::read(lib.0.join(p)).unwrap(), bytes, "{p}");
+        }
+        // taken names are numbered before the extension
+        crate::vfs::write(lib.0.join("proj/src/b.ts"), "1").unwrap();
+        let b = id(&mut s, "b.ts");
+        s.rename(&b, "lib.ts").unwrap();
+        let n = s.file_path(&b).unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(n != "lib.ts" && n.starts_with("lib") && n.ends_with(".ts"), "{n}");
+        assert_eq!(crate::vfs::read(lib.0.join("proj/src/lib.ts")).unwrap(), bytes);
+    }
+
+    /// A code file opened from outside the library is a page of the code editor, not of Markdown.
+    #[test]
+    fn code_opened_from_outside() {
+        let lib = Lib::new("code-outside");
+        let out = crate::vfs::TestDir::new("code-outside-dir");
+        crate::vfs::create_dir_all(out.path()).unwrap();
+        let mut s = lib.open();
+        for (n, code) in [("a.py", true), ("无扩展名", true), ("b.md", false)] {
+            let p = out.path().join(n);
+            crate::vfs::write(&p, "x = 1\n").unwrap();
+            let id = s.open_local(&p).unwrap();
+            assert_eq!(s.index[&id].code(), code, "{n}");
+            assert!(s.load_for_edit(&id, false).is_ok(), "{n}");
+            assert_eq!(crate::vfs::read_to_string(&p).unwrap(), "x = 1\n");
+        }
+    }
+
+    /// A folder of very many files (a repository) is listed in good time.
+    #[test]
+    #[ignore = "a measurement: cargo test --profile quick -p fdl_core --lib many_code_files -- --ignored --nocapture"]
+    fn many_code_files() {
+        for ext in ["rs", "md"] {
+            let lib = Lib::new(&format!("code-many-{ext}"));
+            drop(lib.open());
+            for d in 0..200 { let p = lib.0.join(format!("repo/d{d}")); crate::vfs::create_dir_all(&p).unwrap(); for f in 0..100 { crate::vfs::write(p.join(format!("f{f}.{ext}")), "fn a() {}\n").unwrap(); } }
+            let mut s = lib.open();
+            for say in ["first", "again", "third"] { let t = std::time::Instant::now(); let n = s.list().len(); println!("{ext} {say}: {n} in {:?}", t.elapsed()); }
+        }
     }
 
     /// #498: an Obsidian `.base` is listed by its file's name and opens as a page holding the table
@@ -7793,7 +7901,7 @@ mod tests {
     }
 
     #[test]
-    fn a_code_folder_lists_its_notes_only() {
+    fn a_code_folder_lists_its_notes_and_code() {
         let lib = Lib::new("code-folder");
         let mut s = lib.open();
         let w = |rel: &str, text: &str| { let p = lib.0.join(rel); crate::vfs::create_dir_all(p.parent().unwrap()).unwrap(); crate::vfs::write(p, text).unwrap(); };
@@ -7821,7 +7929,7 @@ mod tests {
         let list = s.list();
         let mut rels: Vec<String> = list.iter().map(|e| if e.meta.folder.is_some() { format!("{}/", e.meta.rel) } else { e.meta.rel.clone() }).collect();
         rels.sort();
-        assert_eq!(rels, ["app/", "app/README.md", "app/docs/", "app/docs/guide.md", "app/notes.xml", "empty/", "empty/inner/", "journal/", "journal/build/", "journal/build/day.md", "journal/target/", "journal/target/goal.md", "我的空文件夹/"]);
+        assert_eq!(rels, ["app/", "app/README.md", "app/docs/", "app/docs/guide.md", "app/notes.xml", "app/package.json", "app/src/", "app/src/deep/", "app/src/deep/main.rs", "empty/", "empty/inner/", "journal/", "journal/build/", "journal/build/day.md", "journal/target/", "journal/target/goal.md", "我的空文件夹/"]);
         assert!(list.iter().any(|e| e.id == mine), "made here: shown though empty");
         let disk = lib.index();
         assert!(disk.keys().all(|k| rels.contains(k)), "nothing else written down: {:?}", disk.keys().filter(|k| !rels.contains(k)).collect::<Vec<_>>());
@@ -7832,8 +7940,8 @@ mod tests {
 
     /// #493: what the Finder does in the library shows in the app at the next look (the 2 s
     /// `FolderShape` poll, then `list`): a folder made there, empty; one copied in with notes; a
-    /// note copied into it, renamed, deleted. A folder holding only files that are not notes
-    /// stays out, as in a code checkout.
+    /// note copied into it, renamed, deleted. A folder holding only files Quiet doesn't open
+    /// stays out.
     #[test]
     fn what_the_finder_does_shows_at_the_next_look() {
         let lib = Lib::new("finder");
@@ -7868,9 +7976,9 @@ mod tests {
         changed(true);
         assert!(rels(&mut s).contains(&"拷进来/子/".into()), "a folder of pictures shows");
         crate::vfs::remove_file(lib.0.join("拷进来/子/photo.png")).unwrap();
-        crate::vfs::write(lib.0.join("拷进来/子/notes.txt"), "x").unwrap();
+        crate::vfs::write(lib.0.join("拷进来/子/data.bin"), "x").unwrap();
         changed(true);
-        assert!(!rels(&mut s).contains(&"拷进来/子/".into()), "only files that are not notes or pictures: left out");
+        assert!(!rels(&mut s).contains(&"拷进来/子/".into()), "only files nothing here opens: left out");
         crate::vfs::write(lib.0.join("拷进来/a2.md"), "# A saved\n").unwrap();
         changed(false);
     }
@@ -10227,7 +10335,7 @@ mod tests {
         w("Mixed/used.png", "png");
         w("Mixed/new.webp", "webp");
         w("Mixed/Doc.md", "![](used.png)\n");
-        w("Code/src/main.rs", "fn main() {}");
+        w("Code/src/main.o", "x");
         let mut s = lib.open();
         s.list();
         let folders: HashSet<String> = s.list().iter().filter(|e| e.meta.folder.is_some()).map(|e| e.meta.rel.clone()).collect();
@@ -10892,7 +11000,7 @@ mod tests {
         }
         std::fs::write(lib.0.join(".云端.markdown.icloud"), "").unwrap();
         let list = s.list();
-        let mut titles: Vec<_> = list.iter().filter(|e| e.meta.folder.is_none()).map(|e| (e.title.as_str(), e.meta.markdown)).collect();
+        let mut titles: Vec<_> = list.iter().filter(|e| e.meta.folder.is_none() && !e.meta.code()).map(|e| (e.title.as_str(), e.meta.markdown)).collect();
         titles.sort();
         assert_eq!(titles, [("云端", true), ("大写", true), ("短", true), ("长", true)]);
         let long = list.iter().find(|e| e.title == "长").unwrap().id.clone();

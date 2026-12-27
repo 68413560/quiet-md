@@ -395,6 +395,8 @@ pub(crate) fn init_app(cx: &mut App) {
     // not 上层文件夹, ⌘+ ⌘− ⌘0 its zoom, and off the Mac Alt+arrows walk its nodes, not the history
     board::bind_keys(cx);
     board::bind_late_keys(cx);
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    design::code::bind_late_keys(cx);
     regions::bind_keys(cx);
     drop(keys);
     perf::timed("prefs", crate::prefs::load);

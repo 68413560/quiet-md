@@ -8,7 +8,14 @@ use crate::l10n::tr;
 use gpui::*;
 use std::path::PathBuf;
 
-/// What 打开文件… offers: Markdown, edited in place.
+/// A file opened where it is: Markdown as a page, whatever Quiet has no page for in the code editor (T68),
+/// which says so when it isn't text. Quiet's own kinds and 思源's packages are imported.
+pub fn opens_in_place(p: &std::path::Path) -> bool {
+    let named = |f: fn(&str) -> bool| p.file_name().and_then(|n| n.to_str()).is_some_and(f);
+    is_markdown_path(p) || cfg!(any(target_os = "macos", windows, target_os = "linux")) && !named(|n| n.to_lowercase().ends_with(".sy.zip")) && named(|n| fdl_core::doc_kind::DocKind::of_name(n).is_none())
+}
+
+/// Markdown's extensions, edited in place.
 pub const MARKDOWN_EXTS: [&str; 4] = ["md", "markdown", "mdown", "mdx"];
 
 pub fn is_markdown_path(p: &std::path::Path) -> bool {
@@ -24,10 +31,10 @@ pub fn opens_here(p: &std::path::Path) -> bool {
     p.file_name().and_then(|n| n.to_str()).and_then(fdl_core::doc_kind::kind_of_name).is_some_and(|(kind, markdown)| kind.is_doc() && markdown)
 }
 
-/// Markdown files to open: the system open panel, or a scripted answer.
+/// Files to open (any: Markdown and text have too many names to list): the system open panel, or a scripted answer.
 pub(crate) fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>> + use<> {
     let picked = crate::devtools::take_pick();
-    let extensions = Some(MARKDOWN_EXTS.iter().map(|e| SharedString::from(*e)).collect());
+    let extensions = if cfg!(any(target_os = "macos", windows, target_os = "linux")) { None } else { Some(MARKDOWN_EXTS.iter().map(|e| SharedString::from(*e)).collect()) };
     let prompt = picked.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(tr("打开", "Open").into()), extensions }));
     async move {
         match prompt {
@@ -167,6 +174,13 @@ mod tests {
         for l in crate::l10n::Lang::ALL.into_iter().filter(|l| !matches!(l, crate::l10n::Lang::Zh | crate::l10n::Lang::En)) {
             for k in TEXTS { assert!(crate::l10n::get(l, k).is_some(), "{l:?}: {k}"); }
         }
+    }
+
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    #[test]
+    fn text_opens_in_place() {
+        for p in ["a.md", "main.rs", "a/b.JSON", "表.csv", "Makefile", ".env", "x.weird"] { assert!(super::opens_in_place(std::path::Path::new(p)), "{p}"); }
+        for p in ["页.xml", "图.excalidraw", "表.sqlite", "页.html", "报告.pdf", "笔记.sy.zip"] { assert!(!super::opens_in_place(std::path::Path::new(p)), "{p}"); }
     }
 
     /// Only Markdown is edited where it is; the list is `doc_kind::LIBRARY_FILES`.

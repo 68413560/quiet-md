@@ -171,6 +171,13 @@ impl Workspace {
                     Some(job) => Some(cx.background_executor().spawn(async move { job.run() }).await),
                     None => None,
                 };
+                // code's card: its first lines, read and coloured there too
+                #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+                if e.meta.code() && let Ok(Some(path)) = this.update(cx, |w, _| w.store.file_path(&e.id)) {
+                    let p = path.clone();
+                    let cover = cx.background_executor().spawn(async move { crate::folder_page::code_cover::read(&p) }).await;
+                    crate::folder_page::code_cover::keep(&path, cover);
+                }
                 let built = this.update(cx, |w, cx| {
                     let page = w.folder_page.read(cx);
                     page.thumb_queue.borrow_mut().retain(|(card, g)| card.id != e.id || *g != generation);

@@ -112,7 +112,7 @@ impl Scan {
 }
 
 /// Walk the library: its files (`DocKind::of_name`, and `ours` for what is inside
-/// one) and the folders holding them, not going into those `shown` skips; names
+/// one; code and text by `is_code_name`) and the folders holding them, not going into those `shown` skips; names
 /// starting with `.` (`.quiet`, `.assets`, `.git` …) are not the user's notes.
 /// `ours` is asked about a `.xml` and a `.sqlite` by path relative to the library
 /// and on disk; a caller that keeps no memory of it answers `shown::ours`.
@@ -149,7 +149,7 @@ pub(super) fn scan_observing(root: &Path, ours: &mut dyn FnMut(&str, &Path, DocK
                 // Not downloaded: taken by its name, as reading it would download it.
                 let child = join_rel(rel, real);
                 if crate::doc_kind::is_pdf_name(real) { if !crate::shown::ignored(rules, &child, false) { out.pdfs.push(child.clone()); pics.push(child); } continue; }
-                if crate::doc_kind::DocKind::of_name(real).is_some() && !crate::shown::ignored(rules, &child, false) { out.pending.push(child); shows = true; }
+                if crate::doc_kind::is_listed_name(real) && !crate::shown::ignored(rules, &child, false) { out.pending.push(child); shows = true; }
                 continue;
             }
             if name.starts_with('.') { continue; }
@@ -165,6 +165,9 @@ pub(super) fn scan_observing(root: &Path, ours: &mut dyn FnMut(&str, &Path, DocK
                 }
             } else if crate::doc_kind::is_pdf_name(&name) && (kind.fs_is_file() || kind.is_symlink() && !dir.join(&name).fs_is_dir()) {
                 if crate::shown::ignored(rules, &child, false) { out.left.push(child); } else { out.pdfs.push(child.clone()); pics.push(child); }
+            } else if crate::doc_kind::is_code_name(&name) && (kind.fs_is_file() || kind.is_symlink() && !dir.join(&name).fs_is_dir()) {
+                // Code and text: by name alone, never opened here.
+                if crate::shown::ignored(rules, &child, false) { out.left.push(child); } else { out.docs.push(child); shows = true; }
             } else if kind.fs_is_file() && let Some((k, md)) = crate::doc_kind::DocKind::of_name(&name) && !stem_of(&name).is_empty() {
                 if crate::shown::ignored(rules, &child, false) || !ours(&child, &dir.join(&name), k, md) { out.left.push(child); }
                 else { out.docs.push(child); shows = true; }

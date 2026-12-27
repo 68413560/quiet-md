@@ -34,6 +34,9 @@ pub enum EditorEvent {
     OpenPath(std::path::PathBuf),
     /// ⌘S: write to disk now instead of waiting for the autosave debounce.
     Save,
+    /// A code file's page asks to be written (`Editor::save_code`): its timer, ⌘S.
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    SaveCode,
     /// Toolbar 更多 → 文档库内搜索: the search dialog with this query.
     Search(String),
     /// 展开目录 / 收起目录, remembered per document.
@@ -436,6 +439,11 @@ pub struct Editor {
     pub(super) pdf_place: Rc<std::cell::Cell<Option<(usize, f32)>>>,
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     pub(super) pdf: Option<Entity<super::pdf::PdfView>>,
+    /// A code or text file, at this path (`Meta::code`): its text over the whole pane, saved by itself (code/).
+    pub code_file: Option<std::path::PathBuf>,
+    pub(super) code_place: Rc<std::cell::Cell<Option<(usize, f32)>>>,
+    #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+    pub(super) code: Option<Entity<super::code::CodeView>>,
     /// An `.html` page (#438), at this path: read only, never saved, with browser and source actions in the header.
     pub html_file: Option<std::path::PathBuf>,
     pub html_source: Option<std::sync::Arc<str>>,
@@ -878,6 +886,10 @@ impl Editor {
             pdf_place: Default::default(),
             #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
             pdf: None,
+            code_file: None,
+            code_place: Default::default(),
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+            code: None,
             html_file: None,
             html_source: None,
             html_code: None,
@@ -919,6 +931,7 @@ impl Editor {
     pub fn scroll_top(&self) -> Option<(usize, f32)> {
         if self.restore_top.is_some() { return self.restore_top }
         if self.pdf_file.is_some() { return self.pdf_place.get() }
+        if self.code_file.is_some() { return self.code_place.get() }
         let top = self.list.logical_scroll_top();
         (top.item_ix > 0 || top.offset_in_item > px(0.)).then(|| (top.item_ix, f32::from(top.offset_in_item)))
     }
@@ -926,7 +939,7 @@ impl Editor {
     /// Where the caret is, to be written down (src/restore.rs): the anchor's and the head's
     /// selectable stop and offset in it. `None` in a 画板 or a 数据表 file, which have none.
     pub fn caret_place(&self) -> Option<[u32; 4]> {
-        if self.board_file || self.table_file || self.pdf_file.is_some() { return None }
+        if self.board_file || self.table_file || self.pdf_file.is_some() || self.code_file.is_some() { return None }
         let units = self.core.units();
         let ix = |b| units.iter().position(|u| u.id == b).map(|i| i as u32);
         let s = self.core.sel;
@@ -937,7 +950,7 @@ impl Editor {
     /// changed so that it no longer fits (fewer stops, or the two ends now in different tables).
     /// The page isn't scrolled to it: the 阅读位置 says where the page is.
     pub fn put_caret(&mut self, at: [u32; 4]) {
-        if self.board_file || self.table_file || self.pdf_file.is_some() { return }
+        if self.board_file || self.table_file || self.pdf_file.is_some() || self.code_file.is_some() { return }
         let units = self.core.units();
         let pos = |u: u32, off: u32| -> Option<(Pos, Option<BlockId>)> {
             let u = units.get(u as usize)?;

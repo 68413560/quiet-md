@@ -995,6 +995,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chardetng"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13de944a44b5064ee5d3a5ceccc49a41bfec50f2580e66f82e87703acdb88b53"
+dependencies = [
+ "cfg-if",
+ "encoding_rs",
+ "memchr",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2027,8 +2038,10 @@ dependencies = [
  "base64 0.22.1",
  "bip39",
  "chacha20poly1305",
+ "chardetng",
  "dirs 7.0.0",
  "ed25519-dalek",
+ "encoding_rs",
  "flate2",
  "getrandom 0.3.4",
  "gix",
@@ -2091,6 +2104,20 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "ferroni"
+version = "2.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "052c4bfb36aac0fe1f4bdbab276e14c9eca89067e598ecd0331a8684cbc21df6"
+dependencies = [
+ "aho-corasick",
+ "bitflags 2.13.2",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+ "smallvec",
 ]
 
 [[package]]
@@ -4396,6 +4423,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "irosashi"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb3f58ab88ed81c184a7c726aaa49c59129083a7ec6b150809a39023a0e724d5"
+dependencies = [
+ "bitflags 2.13.2",
+ "ferroni",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "is-docker"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6641,6 +6681,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "quiet_highlight"
+version = "0.1.0"
+dependencies = [
+ "irosashi",
+ "miniz_oxide 0.9.1",
+]
+
+[[package]]
 name = "quiet_md"
 version = "0.2.16"
 dependencies = [
@@ -6654,6 +6702,7 @@ dependencies = [
  "core-graphics",
  "dioxus-devtools",
  "dirs 7.0.0",
+ "encoding_rs",
  "fdl_core",
  "futures",
  "gpui",
@@ -6691,6 +6740,7 @@ dependencies = [
  "qrcode",
  "quick-xml 0.37.5",
  "quiet_cli",
+ "quiet_highlight",
  "quiet_pdf",
  "raw-window-handle",
  "regex",

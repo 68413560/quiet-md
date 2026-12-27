@@ -65,18 +65,33 @@ impl Workspace {
     /// item that opens a page comes here, so a pinned tab is never replaced. True when that page
     /// is in front now (what follows, a heading or a block to reach, acts on it).
     pub(crate) fn open_in(&mut self, id: &str, how: OpenIn, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.route_open(id, how, false, window, cx)
+    }
+
+    // The tab was picked before the download or parse. Don't apply the new-tab
+    // preference twice, but respect a tab pinned while the read was in flight.
+    pub(super) fn resume_open(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.route_open(id, OpenIn::Here, true, window, cx);
+    }
+
+    fn route_open(&mut self, id: &str, how: OpenIn, resuming: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let id = self.note_or(id);
         let now = self.target_now();
         // History belongs to this tab, even when another tab shows its destination.
-        let history = how == OpenIn::Here && self.nav.going.as_ref().is_some_and(|(_, to)| to == &id);
+        let stay = resuming || (how == OpenIn::Here && self.nav.going.as_ref().is_some_and(|(_, to)| to == &id));
         let is = |id: &str, folder: bool| self.entries.iter().any(|e| e.id == id && e.meta.folder.is_some() == folder);
         // 总是在新标签页打开文档: a document comes up in one of its own and is not replaced by a folder;
         // going from folder to folder stays in the one tab
-        let keeps = self.tabs.front_pinned() || (!history && crate::prefs::prefs().new_tab
+        let keeps = self.tabs.front_pinned() || (!stay && crate::prefs::prefs().new_tab
             && (is(&id, false) || now.as_deref().is_some_and(|n| is(n, false))));
         // a page just deleted leaves its tab to what comes next
         let gone = now.as_deref().is_some_and(|n| ![crate::tabs::SETTINGS, crate::tabs::TRASH].contains(&n) && !is(n, true) && !is(n, false));
-        let to = landing(how, self.tabs_on(), keeps, !history && !gone, now.as_deref(), self.tab_showing(&id), &id);
+        let to = landing(how, self.tabs_on(), keeps, !stay && !gone, now.as_deref(), self.tab_showing(&id), &id);
+        if resuming && to != Landing::Front {
+            // Don't park this request on the pinned tab when we switch away.
+            self.opening = None;
+            self.preloaded = None;
+        }
         match to {
             Landing::Front => {
                 crate::crash::crumb("open", match self.store.kind(&id) { crate::doc_kind::DocKind::Board => "board", crate::doc_kind::DocKind::Table => "table", crate::doc_kind::DocKind::Doc => "doc" });

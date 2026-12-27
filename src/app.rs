@@ -1175,7 +1175,7 @@ impl Workspace {
                 if w.view != View::Doc { cx.notify(); return }
                 match r {
                     // Listed by its name until now: its title and words come with it.
-                    Ok(()) if w.store.cloud_only(&target).is_none() => { w.entries.set(w.store.list()); w.sort(cx); w.try_open(&target, window, cx); }
+                    Ok(()) if w.store.cloud_only(&target).is_none() => { w.entries.set(w.store.list()); w.sort(cx); w.resume_open(&target, window, cx); }
                     Ok(()) => w.show_toast_kind(ToastKind::Error, crate::l10n::tr("这篇文档仍在从 iCloud 下载", "This document is still downloading from iCloud"), cx),
                     Err(e) => w.show_toast_with(crate::design::Toast::new(ToastKind::Error, crate::l10n::tr("从 iCloud 下载失败", "Downloading from iCloud failed")).description(e.to_string()), cx),
                 }
@@ -1211,7 +1211,7 @@ impl Workspace {
                 // The tab was chosen before reading. Running the new-tab preference
                 // again would start the same load in another empty tab.
                 w.preloaded = Some((target.clone(), r));
-                w.try_open(&target, window, cx);
+                w.resume_open(&target, window, cx);
                 cx.notify();
             });
         }).detach();

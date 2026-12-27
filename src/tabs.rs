@@ -642,6 +642,15 @@ mod tests {
         assert_eq!(open(OpenIn::Here, true, Some(SETTINGS), None), Landing::NewTab { front: true }, "设置 over a pinned page");
     }
 
+    #[test]
+    fn finishing_a_read_keeps_its_slot_unless_another_page_was_pinned() {
+        let finish = |pinned, front, showing| landing(OpenIn::Here, true, pinned, false, front, showing, "loaded");
+        assert_eq!(finish(false, Some("previous"), Some(7)), Landing::Front);
+        assert_eq!(finish(true, None, None), Landing::Front);
+        assert_eq!(finish(true, Some("previous"), Some(7)), Landing::Showing(7));
+        assert_eq!(finish(true, Some("previous"), None), Landing::NewTab { front: true });
+    }
+
     /// A plain click on a page open in another tab goes there; back and forward stay in their own tab.
     #[test]
     fn a_page_already_open_is_not_opened_twice() {
@@ -682,8 +691,7 @@ mod tests {
             // `open_in` itself, and a tab coming forward with the page it waited to show
             ("app/tabs.rs", 2),
             // `try_open`'s folder and 正文 turns; a deleted page's folder shown in its place; 退出 a board
-            // plus the two guarded continuations of a load into an already chosen tab, checked below
-            ("app.rs", 6),
+            ("app.rs", 4),
             // `open_folder`'s 正文 turn and its wait for a save
             ("app/session/folder_nav.rs", 2),
             // the web's page as it was left, at load
@@ -716,7 +724,7 @@ mod tests {
             let body = app.split_once(&format!("fn {name}(")).unwrap().1.split("\n    }").next().unwrap();
             let guard = format!("if w.{pending}.as_deref() != Some(target.as_str()) {{ return }}");
             let after = body.split_once(&guard).expect("check the pending target before resuming").1;
-            assert_eq!(after.matches("w.try_open(&target, window, cx)").count(), 1, "{name}");
+            assert_eq!(after.matches("w.resume_open(&target, window, cx)").count(), 1, "{name}");
         }
         let mut found = vec![];
         walk(&root, &root, &mut found);

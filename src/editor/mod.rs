@@ -32,6 +32,8 @@ mod numbering;
 mod painter;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod pdf;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+pub(crate) use pdf::first_page as pdf_first_page;
 mod place;
 #[cfg(not(any(mobile, target_family = "wasm")))]
 pub(crate) mod picgo;

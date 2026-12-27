@@ -4387,20 +4387,36 @@ impl Store {
     /// A sync or interrupted restore can leave an unindexed duplicate (#905).
     /// Never replace another revision, a folder, a link, or a recorded item.
     fn trash_available(&self, id: &str, target: &Path) -> bool {
+        // A synced trash record may arrive before its file. Its ID is reserved
+        // even when the target is missing, possibly with a different extension.
+        if self.trash.contains_key(id) { return false }
         let existing = match target.fs_symlink_metadata() {
             Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
             Ok(m) => m,
         };
-        if self.trash.contains_key(id) || !existing.is_file() || crate::vfs::is_dataless(target) { return false }
+        if !existing.is_file() || crate::vfs::is_dataless(target) { return false }
         let from = self.path(id);
         let Ok(source) = from.fs_symlink_metadata() else { return false };
         if !source.is_file() || source.len() != existing.len() || crate::vfs::is_dataless(&from) { return false }
         // Renaming over another hard link to the same inode may succeed but leave both names.
-        if let (Some(a), Some(b)) = (crate::file_ids::of(&from, &source), crate::file_ids::of(target, &existing))
-            && a.same_file(&b) { return false }
-        // Keep the ordinary conflict for large files rather than doubling them in memory.
-        let read = |p: &Path| crate::vfs::read_bounded(p, 16 * 1024 * 1024);
-        read(&from).is_ok_and(|bytes| read(target).is_ok_and(|copy| copy == bytes))
+        let a = crate::file_ids::of(&from, &source);
+        let b = crate::file_ids::of(target, &existing);
+        if let (Some(a), Some(b)) = (&a, &b) && a.same_file(b) { return false }
+        // Large boards and embedded images can exceed the old 16 MiB limit. Compare
+        // the original length in chunks and refuse a changed file or a short read.
+        use std::io::Read;
+        let (Ok(mut left), Ok(mut right)) = (crate::vfs::File::open(&from), crate::vfs::File::open(target)) else { return false };
+        let mut remaining = source.len();
+        let size = remaining.min(64 * 1024) as usize;
+        let (mut x, mut y) = (vec![0; size], vec![0; size]);
+        while remaining > 0 {
+            let n = remaining.min(size as u64) as usize;
+            if left.read_exact(&mut x[..n]).is_err() || right.read_exact(&mut y[..n]).is_err() || x[..n] != y[..n] { return false }
+            remaining -= n as u64;
+        }
+        let stable = |p: &Path, was: &crate::vfs::Metadata, id| p.fs_symlink_metadata().is_ok_and(|m|
+            m.is_file() && m.len() == was.len() && m.modified().ok() == was.modified().ok() && crate::file_ids::of(p, &m) == id);
+        stable(&from, &source, a) && stable(target, &existing, b)
     }
 
     /// Put one entry in the 回收站: a document's file, or a folder with what is left in it.
@@ -9257,6 +9273,24 @@ mod tests {
     }
 
     #[test]
+    fn trash_record_waiting_for_its_file_reserves_the_id() {
+        let lib = Lib::new("trash-pending");
+        let mut s = lib.open();
+        let id = s.create_from(&doc("live")).unwrap();
+        let path = s.path(&id);
+        let before = crate::vfs::read(&path).unwrap();
+        let meta = Meta { markdown: true, rel: "older.md".into(), ..Default::default() };
+        s.trash.insert(id.clone(), Trashed { meta, deleted: now(), root: None, link: None });
+        let reserved = s.trash_path(&id);
+        assert!(!reserved.fs_exists());
+        assert!(s.trash_one(&id, None).is_err());
+        assert_eq!(s.trash[&id].meta.rel, "older.md");
+        assert!(s.index.contains_key(&id));
+        assert!(!reserved.fs_exists());
+        assert_eq!(crate::vfs::read(&path).unwrap(), before);
+    }
+
+    #[test]
     fn unindexed_duplicate_in_trash_does_not_block_deletion() {
         let lib = Lib::new("trash-duplicate");
         let mut s = lib.open();
@@ -9281,6 +9315,29 @@ mod tests {
         assert_eq!(crate::vfs::read(&trash).unwrap(), bytes);
         s.restore(&id).unwrap();
         assert_eq!(crate::vfs::read(s.path(&id)).unwrap(), bytes);
+    }
+
+    #[test]
+    fn trash_duplicate_compares_the_last_partial_chunk_and_rejects_links() {
+        let lib = Lib::new("trash-stream");
+        let mut s = lib.open();
+        let id = s.create_from(&doc("large")).unwrap();
+        let from = s.path(&id);
+        let trash = s.trash_path(&id);
+        crate::vfs::create_dir_all(s.trash_dir()).unwrap();
+        let mut data = vec![b' '; 16 * 1024 * 1024 + 1];
+        crate::vfs::write(&from, &data).unwrap();
+        crate::vfs::write(&trash, &data).unwrap();
+        assert!(s.trash_available(&id, &trash));
+        *data.last_mut().unwrap() = b'\n';
+        crate::vfs::write(&trash, &data).unwrap();
+        assert!(!s.trash_available(&id, &trash));
+        #[cfg(unix)]
+        {
+            crate::vfs::remove_file(&trash).unwrap();
+            std::os::unix::fs::symlink(&from, &trash).unwrap();
+            assert!(!s.trash_available(&id, &trash));
+        }
     }
 
     /// One page that cannot go (its name is taken in the 回收站) stays, alone.

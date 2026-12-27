@@ -1172,9 +1172,10 @@ impl Workspace {
             let _ = this.update_in(cx, |w, window, cx| {
                 if w.downloading.as_deref() != Some(target.as_str()) { return }
                 w.downloading = None;
+                if w.view != View::Doc { cx.notify(); return }
                 match r {
                     // Listed by its name until now: its title and words come with it.
-                    Ok(()) if w.store.cloud_only(&target).is_none() => { w.entries.set(w.store.list()); w.sort(cx); w.open(&target, window, cx); }
+                    Ok(()) if w.store.cloud_only(&target).is_none() => { w.entries.set(w.store.list()); w.sort(cx); w.try_open(&target, window, cx); }
                     Ok(()) => w.show_toast_kind(ToastKind::Error, crate::l10n::tr("这篇文档仍在从 iCloud 下载", "This document is still downloading from iCloud"), cx),
                     Err(e) => w.show_toast_with(crate::design::Toast::new(ToastKind::Error, crate::l10n::tr("从 iCloud 下载失败", "Downloading from iCloud failed")).description(e.to_string()), cx),
                 }
@@ -1207,8 +1208,10 @@ impl Workspace {
             let _ = this.update_in(cx, |w, window, cx| {
                 if w.opening.as_deref() != Some(target.as_str()) { return }
                 if w.view != View::Doc { w.opening = None; cx.notify(); return }
+                // The tab was chosen before reading. Running the new-tab preference
+                // again would start the same load in another empty tab.
                 w.preloaded = Some((target.clone(), r));
-                w.open(&target, window, cx);
+                w.try_open(&target, window, cx);
                 cx.notify();
             });
         }).detach();
@@ -1268,6 +1271,7 @@ impl Workspace {
         // Another page asked for while a big one is read (the one on screen included): that one
         // is not opened when it is ready.
         if self.opening.as_deref().is_some_and(|o| o != id) { self.opening = None; self.preloaded = None; cx.notify(); }
+        if self.downloading.as_deref().is_some_and(|o| o != id) { self.downloading = None; cx.notify(); }
         // A snapshot is on screen: back to the live document before anything
         // else touches the editor.
         if self.history_open(cx) { self.close_history(cx); }
@@ -1472,6 +1476,7 @@ impl Workspace {
         if let Some(e) = self.editor.clone() { e.update(cx, |e, cx| e.adopt_remote(cx)); }
         crate::quick_note::used(id, cx);
         self.nav.visit(id);
+        if !cfg!(target_family = "wasm") { self.tabs.visits.visit(id); }
         // The sidebar's folders stay as they are (#556): a hidden page marks its folded folder (`here_row`).
         self.sync_sub_pages(cx);
         self.status = SaveStatus::Idle;
@@ -2928,6 +2933,9 @@ impl Workspace {
     /// No page picked: the default folder's page (iOS: the top-level folder read in last, `start_top`);
     /// with no folder open, the empty state. There is no page above the top-level folders.
     pub(crate) fn settle_default(&mut self, cx: &mut Context<Self>) {
+        // While the first listing runs, Default is a placeholder. Only loaded()
+        // can decide whether to restore saved tabs or fall back to a folder.
+        if self.start_later { return }
         if self.view == View::Default && let Some(row) = if crate::cloud::sync_first() { self.start_top(cx) } else { self.default_folder() } {
             self.folder_current = Some(row.clone());
             self.view = View::Folder;
@@ -3323,7 +3331,7 @@ impl Workspace {
                 w.find_in_doc(replace, window, cx)
             }))
             .on_action(cx.listener(|w, _: &crate::shell::EditMode, window, cx| w.set_mode(false, window, cx)))
-            .on_action(cx.listener(|w, _: &crate::shell::ReadMode, window, cx| w.set_mode(true, window, cx)))
+            .on_action(cx.listener(|w, _: &crate::shell::ReadMode, window, cx| w.set_mode(!w.reading(), window, cx)))
             .on_action(|_: &crate::typewriter::ToggleTypewriter, window, cx| crate::typewriter::set(!crate::prefs::typewriter(), true, window, cx))
             .on_action(|_: &crate::editor::vim::ToggleVim, window, cx| crate::editor::vim::toggle(window, cx))
             .on_action(cx.listener(|w, _: &crate::shell::ZoomInText, _, cx| w.zoom_text(Some(true), cx)))

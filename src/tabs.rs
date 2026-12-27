@@ -106,9 +106,9 @@ impl TabState {
         }
     }
     /// What it shows, as `open_target` takes it back.
-    pub(crate) fn target(&self) -> Option<String> { target_of(self.view, &self.current, &self.folder_current).or_else(|| self.pending.clone()) }
+    pub(crate) fn target(&self) -> Option<String> { self.pending.clone().or_else(|| target_of(self.view, &self.current, &self.folder_current)) }
     /// What `save_tabs` writes for it: 设置 is never a startup page, so what stood behind it is kept.
-    fn saved_target(&self) -> Option<String> { saved_target_of(self.view, self.settings_from, &self.current, &self.folder_current).or_else(|| non_settings(self.pending.clone())) }
+    fn saved_target(&self) -> Option<String> { non_settings(self.pending.clone()).or_else(|| saved_target_of(self.view, self.settings_from, &self.current, &self.folder_current)) }
 }
 
 pub(crate) fn target_of(view: View, current: &Option<String>, folder: &Option<String>) -> Option<String> {
@@ -196,6 +196,8 @@ pub struct Closed { pub(crate) target: Option<String>, pub(crate) pane: u64, pub
 pub struct DividerDrag { pub(crate) path: Vec<bool>, pub(crate) axis: Axis, pub(crate) bounds: Bounds<Pixels> }
 
 pub struct Layout {
+    /// When every document opens in a tab, a visit can cross tab boundaries.
+    pub(crate) visits: crate::nav_history::NavHistory,
     pub panes: Vec<Pane>,
     pub root: Node,
     /// The pane in front: its tab in front is the one in the `Workspace`.
@@ -241,6 +243,15 @@ pub struct Layout {
 #[derive(Default)]
 pub(crate) struct Places { pub(crate) bodies: std::collections::HashMap<u64, Bounds<Pixels>>, pub(crate) strips: std::collections::HashMap<u64, Bounds<Pixels>>, pub(crate) tabs: std::collections::HashMap<u64, Bounds<Pixels>>, pub(crate) whole: Option<Bounds<Pixels>> }
 
+/// The left half inserts before the hovered tab, the right half after it.
+/// Both a dragged document and a dragged tab use this gap, including at either end.
+pub(crate) fn strip_gap(slots: &[(u64, Bounds<Pixels>)], x: Pixels, left: Pixels) -> (Option<u64>, Pixels) {
+    match slots.iter().find(|(_, b)| b.center().x > x) {
+        Some((id, b)) => (Some(*id), b.left() + px(OVERLAP / 2.)),
+        None => (None, slots.last().map_or(left + px(8.), |(_, b)| b.right() - px(SIDE - 3.))),
+    }
+}
+
 /// Where a page dragged from a list (the sidebar's rows, a folder page's cards and rows) opens: by a
 /// pane's edge, a pane split there with it; in a pane's middle, a tab of its own there; on a strip, a
 /// tab in front of `before` (None: the end). `shade` is what lights up as it is held there.
@@ -276,7 +287,7 @@ pub(crate) struct StripScroll {
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { panes: vec![Pane { id: 1, tabs: vec![Tab { id: 2, pinned: false, state: None }], active: 0, anchors: Anchors::default() }], root: Node::Leaf(1), focus: 1,
+        Layout { visits: Default::default(), panes: vec![Pane { id: 1, tabs: vec![Tab { id: 2, pinned: false, state: None }], active: 0, anchors: Anchors::default() }], root: Node::Leaf(1), focus: 1,
             closed: vec![], next: 3, compact: Default::default(), menu: None, divider: None, drop: None, save_task: None, shown: None, split_bounds: Default::default(), pane_w: Default::default(), parked: Default::default(), corner: std::cell::Cell::new(true),
             hovered: None, strips: Default::default(), edge: None, edge_task: None, doc_drop: None, window_closed: false, places: Default::default() }
     }
@@ -366,17 +377,23 @@ pub(crate) struct SavedTab { #[serde(default, skip_serializing_if = "Option::is_
 
 // Keep the actual selected tab, even if another tab shows the same document (#932).
 pub(crate) fn restore_selection(tabs: &mut Vec<SavedTab>, active: usize, known: impl Fn(&Option<String>) -> bool) -> usize {
-    let (mut original, mut kept, mut selected) = (0, 0, 0);
+    let (mut original, mut kept, mut selected, mut gap) = (0, 0, None, 0);
     tabs.retain(|t| {
         let keep = known(&t.target);
-        if keep {
-            if original == active { selected = kept; }
-            kept += 1;
+        if original == active {
+            gap = kept;
+            selected = keep.then_some(kept);
         }
+        if keep { kept += 1; }
         original += 1;
         keep
     });
-    selected
+    // If the selected file is unavailable, don't strand the user on an
+    // empty tab or Trash while a saved page is still available.
+    // As when closing the active tab, try the one after it, then the
+    // preceding one. Do not jump back to a guide pinned at the far left.
+    selected.unwrap_or_else(|| (gap..tabs.len()).chain((0..gap).rev())
+        .find(|&i| tabs[i].target.as_deref().is_some_and(|id| id != TRASH && id != SETTINGS)).unwrap_or(0))
 }
 
 
@@ -540,6 +557,55 @@ pub(crate) fn drop_bar() -> Hsla { crate::design::color::muted_foreground() }
 #[cfg(test)]
 mod tests {
     use super::{Anchors, Axis, Landing, Layout, OpenIn, Pane, SETTINGS, SavedNode, SavedTab, TRASH, Tab, View, landing, non_settings, saved_target_of, target_of};
+
+    #[gpui::test]
+    fn parked_tab_restores_the_page_being_read_instead_of_its_predecessor(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut st = super::TabState::new(Some("large.md".into()), cx);
+            st.view = View::Doc;
+            st.current = Some("previous.md".into());
+            assert_eq!(st.target().as_deref(), Some("large.md"));
+            assert_eq!(st.saved_target().as_deref(), Some("large.md"));
+            st.pending = Some(SETTINGS.into());
+            assert_eq!(st.saved_target().as_deref(), Some("previous.md"));
+            st.pending = None;
+            assert_eq!(st.target().as_deref(), Some("previous.md"));
+        });
+    }
+
+    #[test]
+    fn restore_missing_active_tab_prefers_a_page_but_keeps_an_explicit_blank() {
+        let mut tabs = [None, Some(TRASH), Some("offline"), Some("available")].map(|id|
+            SavedTab { target: id.map(str::to_owned), pinned: false }).into_iter().collect::<Vec<_>>();
+        let active = super::restore_selection(&mut tabs, 2, |id| id.as_deref() != Some("offline"));
+        assert_eq!(tabs[active].target.as_deref(), Some("available"));
+        assert_eq!(super::restore_selection(&mut tabs, 0, |_| true), 0);
+        assert_eq!(super::restore_selection(&mut tabs, 1, |_| true), 1);
+        assert_eq!(super::restore_selection(&mut tabs, 2, |_| false), 0);
+        assert!(tabs.is_empty());
+    }
+
+    #[test]
+    fn restore_missing_active_tab_prefers_its_neighbour_over_the_first_guide() {
+        for (last, expected) in [("next", "next"), ("gone", "previous")] {
+            let mut tabs = ["guide", "previous", "gone", last].map(|id|
+                SavedTab { target: Some(id.into()), pinned: id == "guide" }).into_iter().collect::<Vec<_>>();
+            let i = super::restore_selection(&mut tabs, 2, |id| id.as_deref() != Some("gone"));
+            assert_eq!(tabs[i].target.as_deref(), Some(expected));
+            assert!(tabs[0].pinned);
+        }
+    }
+
+    #[test]
+    fn tab_drop_uses_the_nearest_gap_including_after_the_last_tab() {
+        use gpui::{Bounds, point, px, size};
+        let tabs = [1, 2, 3].map(|id| (id, Bounds::new(point(px((id - 1) as f32 * 100.), px(0.)), size(px(118.), px(48.)))));
+        for (x, target) in [(1., Some(1)), (58., Some(1)), (59., Some(2)), (158., Some(2)), (202., Some(3)), (291., None)] {
+            let (before, line) = super::strip_gap(&tabs, px(x), px(0.));
+            assert_eq!(before, target);
+            assert_eq!(line, px((target.unwrap_or(4) - 1) as f32 * 100. + 9.));
+        }
+    }
 
     #[test]
     fn restore_duplicate_tab_after_removing_missing_files() {

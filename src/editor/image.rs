@@ -1211,11 +1211,12 @@ impl Editor {
             bar = bar.child(sep());
             widths.push(tw::SEPARATOR);
         }
-        bar = bar.child(
-            btn("itb-caption", "caption")
+        let caption_button = btn("itb-caption", "caption")
                 .tip_above(if has_caption { crate::l10n::text("编辑描述") } else { crate::l10n::text("添加描述") }, None)
-                .on_mouse_down(MouseButton::Left, act(|e, id, window, cx| e.edit_caption(id, window, cx))),
-        );
+                .on_mouse_down(MouseButton::Left, act(|e, id, window, cx| e.edit_caption(id, window, cx)));
+        #[cfg(feature = "devtools")]
+        let caption_button = div().relative().child(caption_button).children(crate::devtools::anchor_probe("image-caption-tool"));
+        bar = bar.child(caption_button);
         widths.push(tw::BUTTON);
         // In a row of pictures each fills its column: neither its side nor its share of it has a say.
         let row = self.core.in_picture_row(id);

@@ -2510,38 +2510,46 @@ fn has_equation(blocks: &[Block]) -> bool {
 /// Cells copied from a spreadsheet: rows on lines, cells split by tabs, a cell with a line break or
 /// a quote in `"…"` (`""` a quote), as Excel and WPS write them. At least two columns.
 pub fn tsv_table(text: &str) -> Option<Block> {
+    if !text.contains('\t') { return None }
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
-    let text = text.strip_suffix('\n').unwrap_or(&text);
-    if !text.contains('\t') {
-        return None;
-    }
+    let (rows, cols) = spreadsheet_rows(&text)?;
+    (cols >= 2).then(|| spreadsheet_table(rows, cols))
+}
+
+/// Already in a table, one column is meaningful too. Only interpret quotes
+/// without column separators when the clipboard actually escaped a field.
+pub(super) fn spreadsheet_rows(text: &str) -> Option<(Vec<Vec<String>>, usize)> {
+    if !text.contains('\t') && !text.contains('"') { return None }
+    let terminated = text.ends_with('\n');
+    let text = text.strip_suffix('\n').unwrap_or(text);
     let (mut rows, mut row, mut cell) = (vec![], vec![], String::new());
     let mut chars = text.chars().peekable();
-    let mut start = true;
+    let mut escaped = false;
     while let Some(c) = chars.next() {
         match c {
-            '"' if start => {
-                // A quoted cell, up to its closing quote.
-                while let Some(c) = chars.next() {
-                    match c {
-                        '"' if chars.peek() == Some(&'"') => { chars.next(); cell.push('"'); }
-                        '"' => break,
-                        c => cell.push(c),
+            '"' if cell.is_empty() => {
+                loop {
+                    match chars.next()? {
+                        '"' if chars.peek() == Some(&'"') => { chars.next(); cell.push('"'); escaped = true; }
+                        '"' if matches!(chars.peek(), None | Some('\t' | '\n')) => break,
+                        '"' => return None,
+                        c => { escaped |= matches!(c, '\n' | '\t'); cell.push(c); }
                     }
                 }
-                start = false;
             }
-            '\t' => { row.push(std::mem::take(&mut cell)); start = true; }
-            '\n' => { row.push(std::mem::take(&mut cell)); rows.push(std::mem::take(&mut row)); start = true; }
-            c => { cell.push(c); start = false; }
+            '\t' => row.push(std::mem::take(&mut cell)),
+            '\n' => { row.push(std::mem::take(&mut cell)); rows.push(std::mem::take(&mut row)); }
+            c => cell.push(c),
         }
     }
     row.push(cell);
     rows.push(row);
-    let ncols = rows.iter().map(Vec::len).max()?;
-    if ncols < 2 {
-        return None;
-    }
+    let cols = rows.iter().map(Vec::len).max()?;
+    if cols == 1 && !(escaped && (terminated || rows.len() > 1)) { return None }
+    Some((rows, cols))
+}
+
+pub(super) fn spreadsheet_table(rows: Vec<Vec<String>>, ncols: usize) -> Block {
     let rows: Vec<Vec<TableCell>> = rows
         .into_iter()
         .map(|r| (0..ncols).map(|c| {
@@ -2552,7 +2560,7 @@ pub fn tsv_table(text: &str) -> Option<Block> {
     let col_widths = pipe_table_widths(&rows, ncols);
     let mut t = Table { col_widths, header_rows: 0, header_col: false, caption: None, rows, nowrap: vec![] };
     t.repair();
-    Some(Block::new(BlockKind::Table(t), RichText::default()))
+    Block::new(BlockKind::Table(t), RichText::default())
 }
 
 /// Initial Markdown widths; saved DocxXML widths and manual resizing stay intact.

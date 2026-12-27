@@ -165,6 +165,11 @@ impl Workspace {
             self.current = None; self.editor = None; self.editor_sub = None; self.view = View::Default;
         }
         if let Some(t) = self.tab_pending.take() { self.open_target(&t, window, cx); }
+        // A parked tab may still display the previous page while its replacement loads.
+        if self.view == View::Doc && self.opening.is_none() && self.downloading.is_none()
+            && let Some(id) = self.current.as_deref() && !cfg!(target_family = "wasm") {
+            self.tabs.visits.visit(id);
+        }
         if self.view == View::Doc && let Some(ed) = &self.editor {
             if !cfg!(mobile) && let Some(pinned) = crate::prefs::prefs().outline_pinned && ed.read(cx).cat_pinned != pinned {
                 ed.update(cx, |e, cx| { e.cat_pinned = pinned; cx.notify(); });
@@ -430,7 +435,7 @@ impl Workspace {
             self.activate_tab(t, window, cx);
         }
         // with no sidebar kept (restore.rs): the way to the page in front unfolds, as `open_start` does
-        if reveal && let Some(id) = self.current.clone() { self.reveal_in_tree(&id, cx); }
+        if reveal && self.view == View::Doc && let Some(id) = self.saved_target_now() { self.reveal_in_tree(&id, cx); }
         true
     }
 
@@ -608,8 +613,6 @@ impl Workspace {
                 .on_mouse_up(MouseButton::Middle, cx.listener(move |w, _, window, cx| w.close_tab(id, window, cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(move |w, ev: &MouseDownEvent, _, cx| { w.tabs.menu = Some((id, crate::design::menu::at_pointer(ev.position))); cx.notify(); }))
                 .on_drag(dragged, |d, _, _, cx| { DRAGGING.with(|g| g.set(Some(d.tab))); cx.new(|_| d.clone()) })
-                .drag_over::<DraggedTab>(|s, _, _, _| s.border_l_2().border_color(drop_bar()))
-                .on_drop(cx.listener(move |w, d: &DraggedTab, window, cx| { cx.stop_propagation(); w.tabs.drop = None; w.move_tab(d.tab, pane, Some(id), window, cx) }))
                 .into_any_element()
         }).collect::<Vec<_>>();
         let handle = sc.handle.clone();
@@ -624,8 +627,17 @@ impl Workspace {
             .overflow_x_scroll()
             .track_scroll(&handle)
             .children(tabs)
-            // let go past the last tab: the end of this pane's tabs
-            .on_drop(cx.listener(move |w, d: &DraggedTab, window, cx| { cx.stop_propagation(); w.tabs.drop = None; w.tabs.edge = None; w.move_tab(d.tab, pane, None, window, cx) }))
+            // Use the same gap as a page dragged from the sidebar (#927).
+            .on_drop(cx.listener(move |w, d: &DraggedTab, window, cx| {
+                cx.stop_propagation();
+                w.tabs.drop = None;
+                w.tabs.edge = None;
+                let before = match w.doc_drop_at(window.mouse_position(), false) {
+                    Some(DocDrop { pane: target, at: DocAt::Strip(before), .. }) if target == pane => before,
+                    _ => None,
+                };
+                w.move_tab(d.tab, pane, before, window, cx);
+            }))
             // a mouse wheel turned, or turned with ⇧ held, scrolls the tabs sideways (a trackpad's
             // sideways swipe already does, and its swipe up or down leaves them be)
             .on_scroll({
@@ -685,6 +697,16 @@ impl Workspace {
                         if w.tabs.focus != pane { let p = &w.tabs.panes[w.tabs.pane_ix(pane).unwrap_or(0)]; let t = p.tabs[p.active].id; if !w.activate_tab(t, window, cx) { return } }
                         w.new_tab(None, true, window, cx);
                     }))))
+            .when(cx.has_active_drag() && DRAGGING.with(|g| g.get().is_some()), |d| {
+                let view = cx.entity().downgrade();
+                d.child(canvas(|_, _, _| {}, move |_, _, window, cx| {
+                    let Some(view) = view.upgrade() else { return };
+                    if let Some(DocDrop { pane: target, at: DocAt::Strip(_), shade }) = view.read(cx).doc_drop_at(window.mouse_position(), false)
+                        && target == pane {
+                        window.paint_quad(fill(shade, drop_bar()));
+                    }
+                }).absolute().inset_0())
+            })
             // the rest of the strip, past "+" (the window's title bar): the end of this pane's tabs for a drop
             .on_drop(cx.listener(move |w, d: &DraggedTab, window, cx| { cx.stop_propagation(); w.tabs.drop = None; w.tabs.edge = None; w.move_tab(d.tab, pane, None, window, cx) }))
             .into_any_element()
@@ -774,12 +796,7 @@ impl Workspace {
         if let Some((&pane, sb)) = pl.strips.iter().find(|(_, b)| b.contains(&at)) {
             let p = &self.tabs.panes[self.tabs.pane_ix(pane)?];
             let slots: Vec<(u64, Bounds<Pixels>)> = p.tabs.iter().filter_map(|t| pl.tabs.get(&t.id).map(|b| (t.id, *b))).collect();
-            let before = slots.iter().find(|(_, b)| b.center().x > at.x).map(|(t, _)| *t);
-            // the bar between two faces (the middle of their overlap), or after the last
-            let x = match before.and_then(|t| slots.iter().find(|(s, _)| *s == t)) {
-                Some((_, b)) => b.left() + px(OVERLAP / 2.),
-                None => slots.last().map_or(sb.left() + px(8.), |(_, b)| b.right() - px(SIDE - 3.)),
-            };
+            let (before, x) = crate::tabs::strip_gap(&slots, at.x, sb.left());
             let shade = Bounds::new(point(x - px(1.), sb.top() + px(STRIP_TOP + 4.)), size(px(2.), px(STRIP_H - STRIP_TOP - FOOT - 8.)));
             return Some(DocDrop { pane, at: DocAt::Strip(before), shade });
         }

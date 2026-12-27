@@ -236,6 +236,28 @@ pub fn start(window: &mut Window, cx: &mut App) {
                     eprintln!("devtools: openfile {}", path.display());
                     continue
                 }
+                "reading-state" => {
+                    let got = handle.update(cx, |root, window, cx| {
+                        let w = crate::app::ws_in(&root, cx).ok()?;
+                        let w = w.read(cx);
+                        let e = w.editor.as_ref()?.read(cx);
+                        let focus = if w.search.read(cx).is_focused(window) { "search" }
+                            else if w.view == crate::shell::View::Settings && w.focus.is_focused(window) { "settings" }
+                            else { "other" };
+                        Some((w.reading(), e.read_only, w.previewing(cx), focus))
+                    }).ok().flatten();
+                    let expected = match rest.trim() {
+                        "editing" => (false, false, false, "other"),
+                        "settings" => (false, false, false, "settings"),
+                        "preview" => (false, true, true, "other"),
+                        "search-reading" => (true, true, false, "search"),
+                        "search-editing" => (false, false, false, "search"),
+                        _ => panic!("unknown reading-state {rest}"),
+                    };
+                    if got == Some(expected) { continue }
+                    eprintln!("devtools: reading-state: wanted {rest}, got {got:?}");
+                    std::process::exit(3);
+                }
                 // `tabs <n>`: the window has that many tabs (logged with whether the page's text has
                 // the keyboard); else stop as `windows` does.
                 "tabs" => {

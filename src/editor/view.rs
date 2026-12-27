@@ -3130,7 +3130,10 @@ impl Editor {
         }
         if over_blocks { self.core.end_group(); }
         if let Some(msg) = self.core.notice.take() {
-            self.toast(msg, cx);
+            self.toast(match msg {
+                "请选中足够的空白单元格再粘贴" => crate::l10n::tr("请选中足够的空白单元格再粘贴", "Select enough empty cells to paste the data."),
+                _ => msg,
+            }, cx);
         }
         self.slash = None;
         self.changed(window, cx);

@@ -232,6 +232,34 @@ mod tests {
         }
     }
 
+    // #955 #990: resolve against the editor's bindings as well as the window's.
+    #[gpui::test]
+    fn pc_search_and_read_mode_reach_the_window_from_the_editor(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, FocusHandle, Render, Window, div, prelude::*};
+        struct Probe { focus: FocusHandle, context: &'static str, actions: Vec<&'static str> }
+        impl Render for Probe {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(div().key_context(self.context).track_focus(&self.focus).size_full())
+                    .on_action(cx.listener(|p, _: &crate::shell::FocusSearch, _, _| p.actions.push("search")))
+                    .on_action(cx.listener(|p, _: &crate::shell::ReadMode, _, _| p.actions.push("read")))
+                    .on_action(cx.listener(|p, _: &crate::shell::EditMode, _, _| p.actions.push("edit")))
+            }
+        }
+        cx.update(|cx| {
+            crate::editor::keymap::bind_keys(cx);
+            crate::app::bind_keys(cx);
+            let keys = super::for_pc(cx.key_bindings().borrow().bindings().cloned().collect());
+            cx.clear_key_bindings();
+            cx.bind_keys(keys);
+        });
+        for context in ["Editor", "EditorRO", "EditorVim"] {
+            let (probe, vcx) = cx.add_window_view(|_, cx| Probe { focus: cx.focus_handle(), context, actions: vec![] });
+            vcx.update(|window, cx| { let f = probe.read(cx).focus.clone(); window.focus(&f, cx); });
+            vcx.simulate_keystrokes("ctrl-j ctrl-alt-v ctrl-alt-e ctrl-j");
+            assert_eq!(probe.read_with(vcx, |p, _| p.actions.clone()), ["search", "read", "edit", "search"], "{context}");
+        }
+    }
+
     #[test]
     fn copy_and_inline_code_keep_distinct_pc_shortcuts() {
         use crate::editor::keymap::{Copy, InlineCode};

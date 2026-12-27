@@ -191,7 +191,11 @@ impl Workspace {
     pub(crate) fn go_now(&mut self, dir: Dir, window: &mut Window, cx: &mut Context<Self>) {
         if self.layer_open(window) || (self.tabs_on() && self.tabs.front_pinned()) { return }
         let entries = &self.entries;
-        let Some(id) = self.nav.target(dir, |id| entries.iter().any(|e| e.id == id && e.meta.folder.is_none())) else { return };
+        // With a new tab per document the previous visit belongs to another tab.
+        let history = if self.tabs_on() && !cfg!(target_family = "wasm") && crate::prefs::prefs().new_tab {
+            &mut self.tabs.visits
+        } else { &mut self.nav };
+        let Some(id) = history.target(dir, |id| entries.iter().any(|e| e.id == id && e.meta.folder.is_none())) else { return };
         self.open(&id, window, cx);
     }
 }

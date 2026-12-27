@@ -1365,3 +1365,103 @@ fn replace_preserves_table_pictures_and_attachments() {
     let saved = ok(&lib, &["read", "Demo", "--as", "xml"]);
     assert!(saved.contains("plain.png") && saved.contains("p.png") && saved.contains(r#"width="240""#) && saved.contains("<source ") && saved.contains("f.pdf") && saved.contains("afterwards"), "{saved}");
 }
+
+#[test]
+fn blocks_section_includes_nested_headings_but_stops_at_peer() {
+    let lib = library(&[("Plan", PLAN)]);
+    let items = json(&lib, &["blocks", "Plan#Goals", "--section", "--kind", "heading"]);
+    assert_eq!(items["blocks"].as_array().unwrap().len(), 2);
+    assert_eq!(items["blocks"][1]["text"], "Tasks");
+    let done = json(&lib, &["blocks", "Plan#Tasks", "--section", "--done", "--grep", "parse"]);
+    assert_eq!(done["blocks"][0]["text"], "parse arguments");
+    let only = json(&lib, &["blocks", "Plan#Tasks"]);
+    assert_eq!(only["blocks"].as_array().unwrap().len(), 1);
+    let body = json(&lib, &["blocks", "Plan#Tasks", "--no-heading"]);
+    assert_eq!(body["blocks"].as_array().unwrap().len(), 3);
+    let empty = library(&[("Empty", "# Heading\n\n# Next\n\nKeep")]);
+    let body = json(&empty, &["blocks", "Empty#Heading", "--no-heading"]);
+    assert_eq!(body["blocks"], serde_json::json!([]));
+}
+
+#[test]
+fn markdown_file_is_utf8_and_unambiguous() {
+    let lib = library(&[("Plan", PLAN)]);
+    let tmp = TestDir::new("quiet-md-file");
+    let path = tmp.join("内容 1.md");
+    let file = path.to_str().unwrap();
+    std::fs::write(file, "\u{feff}# 京都散步\n\n路线").unwrap();
+    ok(&lib, &["new", "Holiday", "--md-file", file]);
+    assert!(ok(&lib, &["read", "Holiday#京都散步", "--section"]).contains("路线"));
+    std::fs::write(file, "地图").unwrap();
+    ok(&lib, &["insert", "Holiday", "--end", "--md-file", file]);
+    assert!(ok(&lib, &["read", "Holiday"]).contains("地图"));
+    ok(&lib, &["replace", "Holiday#京都散步", "--section", "--md-file", file]);
+    assert_eq!(ok(&lib, &["read", "Holiday"]).trim(), "地图");
+    assert!(!quiet(&lib, &["new", "Conflict", "--md", "x", "--md-file", file]).status.success());
+    std::fs::write(file, [0xff]).unwrap();
+    assert!(!quiet(&lib, &["insert", "Holiday", "--md-file", file]).status.success());
+    let brief = ok(&lib, &["skill", "--compact"]);
+    assert!(brief.contains("quiet replace") && brief.contains("--dry-run") && brief.len() < 9000);
+}
+
+#[test]
+fn find_titles_phrases_and_short_snippets() {
+    let lib = library(&[("Travel Budget", "Other"), ("Travel 2026 Budget", "Nothing"),
+        ("Report", "travel budget one\n\ntravel two\n\nbudget three\n\ntravel four\n\nbudget five\n\ntravel six")]);
+    let title = json(&lib, &["find", "--title", "travel", "budget"]);
+    assert_eq!(title["total"], 2);
+    assert_eq!(title["results"][0]["hits"], serde_json::json!([]));
+    assert_eq!(json(&lib, &["search", "travel budget", "--exact", "--title"])["total"], 1);
+    let exact = json(&lib, &["find", "travel budget", "--exact"]);
+    assert_eq!(exact["total"], 2);
+    assert_eq!(exact["results"][1]["hits"].as_array().unwrap().len(), 1);
+    let all = json(&lib, &["find", "travel budget"]);
+    assert_eq!(all["results"][2]["hits"].as_array().unwrap().len(), 5);
+    let short = ok(&lib, &["find", "travel budget"]);
+    assert!(short.contains("4 more blocks match") && !short.contains("budget three"), "{short}");
+}
+
+#[test]
+fn find_snippets_use_original_unicode_offsets() {
+    let body = format!("{}路线图\n\nplan İ{}\n\nplan B\n\nplan C", "İ".repeat(90), "界".repeat(71));
+    let lib = library(&[("计划", &body)]);
+    let result = json(&lib, &["find", "路线图"]);
+    assert_eq!(result["results"][0]["hits"][0]["text"], format!("…{}路线图", "İ".repeat(50)));
+    let result = json(&lib, &["find", "--exact", "plan İ"]);
+    assert_eq!(result["results"][0]["hits"][0]["text"], format!("plan İ{}…", "界".repeat(70)));
+    let short = ok(&lib, &["find", "plan"]);
+    assert!(short.starts_with("1 document matches") && short.contains("1 more block matches"), "{short}");
+}
+
+#[test]
+fn contradictory_inputs_never_write_or_silently_pick_a_source() {
+    let lib = library(&[("Plan", PLAN)]);
+    let file = lib.parent().unwrap().join("内容.md");
+    std::fs::write(&file, "替换").unwrap();
+    let path = file.to_str().unwrap();
+    let before = ok(&lib, &["read", "Plan"]);
+    for args in [
+        vec!["new", "Blank", "--kind", "board", "--md-file", path],
+        vec!["new", "Blank", "--kind", "table", "--md", "lost"],
+        vec!["new", "Blank", "--template", "Plan", "--md-file", path],
+        vec!["replace", "Plan#Goals", "--md-file", "missing", "--md-file", path],
+        vec!["insert", "Plan", "--md", "first", "--md", "second"],
+        vec!["blocks", "Plan#Tasks", "--section", "--done", "--undone"],
+        vec!["set", "Plan#Tasks", "--done", "--undone"],
+    ] {
+        let result = quiet(&lib, &args);
+        assert!(!result.status.success() && String::from_utf8_lossy(&result.stderr).contains("usage"), "{args:?}: {result:?}");
+    }
+    assert_eq!(ok(&lib, &["read", "Plan"]), before);
+    assert!(!ok(&lib, &["ls"]).contains("Blank"));
+}
+
+#[test]
+fn compact_skill_tracks_search_and_section_syntax() {
+    let lib = library(&[]);
+    let brief = ok(&lib, &["skill", "--compact"]);
+    for cmd in ["find", "blocks", "render", "new", "insert", "replace"] {
+        let help = ok(&lib, &["help", cmd]);
+        assert!(brief.lines().any(|l| Some(l) == help.lines().next()), "{cmd}");
+    }
+}

@@ -399,7 +399,7 @@ impl Workspace {
                 w.show_toast(crate::l10n::text("已复制图片"), cx);
             })))
             .when(crate::local_files::can_reveal(), |m| m.child(MenuItem::new("pic-reveal").icon("folder").label(crate::local_files::show_in_files()).on_click(act(|_, path, cx| cx.reveal_path(path)))))
-            .child(MenuItem::new("pic-delete").icon("bin").label(tr("删除", "Delete")).on_click(act(|w, path, cx| w.delete_picture(path, cx))));
+            .child(MenuItem::new("pic-delete").icon("bin").label(tr("删除", "Delete")).destructive(true).on_click(act(|w, path, cx| w.delete_picture(path, cx))));
         Some(deferred(anchored().anchor(corner).position(pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(crate::design::layer::MENU).into_any_element())
     }
 }

@@ -286,8 +286,21 @@ impl Paper {
 }
 
 /// The folder's back: a plate with a tab on its top-left.
-pub(crate) fn back_plate(o: Point<Pixels>, p: &Pose, window: &mut Window) {
+pub(crate) fn back_plate(o: Point<Pixels>, p: &Pose, window: &mut Window) { back_plate_in(o, p, &Coat::Bare, window) }
+/// What a 封面 (`folder_cover`) makes the back and the front of.
+#[derive(Clone, Default)]
+pub(crate) enum Coat { #[default] Bare, Tint(Hsla), Picture(std::sync::Arc<RenderImage>), /** A picture's front, and its colours down each side (`Baked::sides`). */ Glass(std::sync::Arc<RenderImage>, std::sync::Arc<Vec<[Hsla; 2]>>) }
+pub(crate) fn back_plate_in(o: Point<Pixels>, p: &Pose, coat: &Coat, window: &mut Window) {
+    if let Coat::Picture(im) = coat {
+        let b = Bounds::new(o + point(px(0.), px(p.lift)), size(px(p.w), px(p.h)));
+        let _ = window.paint_image(b, b, Corners::default(), im.clone(), 0, false);
+        return;
+    }
     if let Some(path) = plate_path(o, p.w, p.h, p.lift) {
+        if let Coat::Tint(t) = *coat {
+            let t = if theme::dark() { t.opacity(0.62) } else { t };
+            return window.paint_path(path, linear_gradient(180., linear_color_stop(t.opacity(0.92 * t.a), 0.), linear_color_stop(t.opacity(0.75 * t.a), 1.)));
+        }
         window.paint_path(path, linear_gradient(180., linear_color_stop(ca(craft::N1000, 0.11), 0.), linear_color_stop(ca(craft::N1000, 0.07), 1.)));
     }
 }
@@ -326,19 +339,20 @@ pub(crate) fn folder_skeleton(w: f32, h: f32, lit: f32) -> impl IntoElement {
 
 /// The frosted front: a sheet whose top steps down from a raised left part,
 /// milky at the top and nearly opaque where the name sits, with a lit edge.
-pub(crate) fn glass(o: Point<Pixels>, p: &Pose, window: &mut Window) {
+pub(crate) fn glass(o: Point<Pixels>, p: &Pose, window: &mut Window) { glass_in(o, p, &Coat::Bare, window) }
+pub(crate) fn glass_in(o: Point<Pixels>, p: &Pose, coat: &Coat, window: &mut Window) {
     let (w, h, r) = (p.w, p.h + p.lift, 18.);
     let (yl, yr, i) = (p.yl + p.lift, p.yr + p.lift, p.inset);
     let step = 0.44 * w;
     let pt = |x: f32, y: f32| o + point(px(x), px(y));
-    let edge = |pb: &mut PathBuilder| {
-        pb.move_to(pt(i, yl + r));
+    let over = |pb: &mut PathBuilder| {
         pb.curve_to(pt(i + r, yl), pt(i, yl));
         pb.line_to(pt(step - 16., yl));
         pb.cubic_bezier_to(pt(step + 26., yr), pt(step + 6., yl), pt(step + 6., yr));
         pb.line_to(pt(w - i - r, yr));
         pb.curve_to(pt(w - i, yr + r), pt(w - i, yr));
     };
+    let edge = |pb: &mut PathBuilder| { pb.move_to(pt(i, yl + r)); over(pb); };
     // The whole folder's shadow sits under the front.
     let lift = -p.lift / 4.;
     window.paint_drop_shadows(Bounds::new(pt(6., yr + 10.), size(px(w - 12.), px(h - yr - 10.))), Corners::all(px(r)),
@@ -351,11 +365,43 @@ pub(crate) fn glass(o: Point<Pixels>, p: &Pose, window: &mut Window) {
     pb.curve_to(pt(0., h - r), pt(0., h));
     pb.close();
     let face = theme::raised(Theme::bg_body());
-    if let Ok(path) = pb.build() {
+    if let Coat::Glass(im, sides) = coat {
+        // Leaning out, its top is wider than its foot. An image's sides land on whole pixels, so cut into
+        // strips they were steps: the image stays as it is, and what the lean adds is drawn under it as
+        // shapes, smooth, in the image's own colours there.
+        let sf = window.scale_factor();
+        let snap = |y: f32| (y * sf).round() / sf;
+        let (top, foot) = (snap(f32::from(o.y) + yl), snap(f32::from(o.y) + h));
+        if i < -0.05 {
+            let (n, inner) = (sides.len(), r + 6.);
+            // how far in from the leaning side the outline is, `y` under its top `t`: the corner, then the slope
+            let side = |y: f32, t: f32| { let (d, run) = (y - t, foot - r - t - r); i * (1. - ((d - r) / run).clamp(0., 1.)) + if d < r { let q = 1. - (d.max(0.) / r).sqrt(); r * q * q } else { 0. } };
+            for (at, sign, t) in [(0, 1., top), (1, -1., snap(f32::from(o.y) + yr))] {
+                let x = |v: f32| o.x + px(if sign > 0. { v } else { w - v });
+                for k in 0..n {
+                    let y = |k: usize| snap(top + (foot - top) * k as f32 / n as f32);
+                    let (a, b) = (y(k).max(t), y(k + 1).min(foot - r));
+                    if b <= a { continue }
+                    let mut pb = PathBuilder::fill();
+                    pb.move_to(point(x(inner), px(a)));
+                    let bends = if a < t + r { 6 } else { 1 };
+                    for s in 0..=bends { let y = a + (b - a) * s as f32 / bends as f32; pb.line_to(point(x(side(y, t)), px(y))); }
+                    pb.line_to(point(x(inner), px(b)));
+                    pb.close();
+                    if let Ok(path) = pb.build() { window.paint_path(path, sides[k][at]); }
+                }
+            }
+        }
+        let b = Bounds::from_corners(point(o.x, px(top)), point(o.x + px(w), px(foot)));
+        let _ = window.paint_image(b, b, Corners::default(), im.clone(), 0, false);
+    } else if let Ok(path) = pb.build() {
         // Milky where the papers show through, all but opaque by the name; a faint
         // cool tint keeps the glass apart from the white papers behind it.
         window.paint_path(path.clone(), linear_gradient(180., linear_color_stop(face.opacity(0.78), 0.), linear_color_stop(face.opacity(0.97), 0.42)));
         window.paint_path(path, linear_gradient(180., linear_color_stop(ca(craft::N1000, 0.012), 0.), linear_color_stop(ca(craft::N1000, 0.035), 1.)));
+        if let (Coat::Tint(t), Ok(path)) = (coat, { let mut pb = PathBuilder::fill(); edge(&mut pb); pb.line_to(pt(w, h - r)); pb.curve_to(pt(w - r, h), pt(w, h)); pb.line_to(pt(r, h)); pb.curve_to(pt(0., h - r), pt(0., h)); pb.close(); pb.build() }) {
+            window.paint_path(path, linear_gradient(180., linear_color_stop(t.opacity(0.36), 0.), linear_color_stop(t.opacity(0.58), 1.)));
+        }
     }
     let mut hair = PathBuilder::stroke(px(1.));
     edge(&mut hair);
@@ -367,6 +413,18 @@ pub(crate) fn glass(o: Point<Pixels>, p: &Pose, window: &mut Window) {
     if let Ok(path) = hair.build() { window.paint_path(path, ca(craft::N1000, 0.07)); }
     // The lit top edge: brighter as the front leans into the light.
     let mut lit = PathBuilder::stroke(px(1.5));
+    if let Coat::Glass(..) = coat {
+        let end = yr + r + 28.;
+        let slope = |top: f32| i * (1. - (end - top - r) / (h - top - 2. * r));
+        lit.move_to(pt(slope(yl), end));
+        lit.line_to(pt(i, yl + r));
+        over(&mut lit);
+        lit.line_to(pt(w - slope(yr), end));
+        // on a picture's glass it dies away down the sides, not at once
+        let a = if theme::dark() { 0.28 } else { 0.62 };
+        if let Ok(path) = lit.build() { window.paint_path(path, linear_gradient(180., linear_color_stop(theme::rgbaf(255, 255, 255, a), 0.2), linear_color_stop(theme::rgbaf(255, 255, 255, 0.), 1.))); }
+        return;
+    }
     edge(&mut lit);
     if let Ok(path) = lit.build() { window.paint_path(path, theme::rgbaf(255, 255, 255, if theme::dark() { 0.18 } else { 0.85 + 0.15 * p.open.clamp(0., 1.) })); }
 }

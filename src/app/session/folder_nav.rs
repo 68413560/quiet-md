@@ -210,10 +210,23 @@ impl Workspace {
         let lock = crate::lock_ui::lock_row("fr-lock", &m.id, &self.store, self.window);
         let (ws, id) = (cx.entity().downgrade(), m.id.clone());
         let to: crate::folders::row_menu::OnRow = Rc::new(move |a, window, cx| { let _ = ws.update(cx, |w, cx| w.folder_row_act(&id, a, window, cx)); });
-        let menu = folder_menu(info, sort, copy, lock, self.sort_sub_shut(sub.clone(), cx), &to);
+        let more = self.sub_set(crate::app::session::row_more_sub(), cx);
+        let (menu, rest) = folder_menu(info, sort, copy, lock, (m.more, more), self.row_subs_shut(cx), &to);
         let mut out = vec![deferred(anchored().anchor(m.corner).position(m.pos).snap_to_window_with_margin(crate::design::menu::margin()).child(menu)).with_priority(crate::design::layer::MENU).into_any_element()];
         out.extend(self.folder_sort_sub(&m.id, m.sub, sub, cx));
+        out.extend(rest);
         out
+    }
+
+    /// 设置封面, beside the folder's card when it is on the page, else where its menu was.
+    fn open_folder_cover(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let menu = self.row_menu.take().map(|m| Bounds::new(m.pos, size(px(0.), px(0.))));
+        let Some(dir) = self.store.folder_dir(Some(id)) else { return cx.notify() };
+        let card = self.folder_page.read(cx).folders.bounds.borrow().get(id).copied().filter(|b| menu.is_none_or(|m| b.contains(&m.origin)));
+        let at = card.or(menu).unwrap_or_default();
+        let view = cx.new(|cx| crate::folder_cover::CoverPanel::new(dir, at, window, cx));
+        self.cover_panel = Some(self.layer_on(view, |w| &mut w.cover_panel, |w, _: &crate::folder_cover::Shut, window, cx| window.focus(&w.focus, cx), window, cx));
+        cx.notify();
     }
 
     fn folder_row_act(&mut self, id: &str, a: crate::folders::row_menu::RowAct, window: &mut Window, cx: &mut Context<Self>) {
@@ -227,8 +240,8 @@ impl Workspace {
             RowAct::NewFolder => { self.row_menu = None; self.new_folder(Some(id), window, cx); }
             RowAct::Open(OpenIn::Window) => { self.open_in(&id, OpenIn::Window, window, cx); }
             RowAct::Open(how) => { self.row_menu = None; self.open_in(&id, how, window, cx); }
-            RowAct::Comments => self.open_comments_page(Some(id), window, cx),
             RowAct::Rename => self.start_rename(&id, window, cx),
+            RowAct::Cover => self.open_folder_cover(&id, window, cx),
             RowAct::Subfolders => { self.row_menu = None; self.toggle_note_subfolders(window, cx); }
             RowAct::Duplicate => self.duplicate_doc(&id, window, cx),
             RowAct::Template => { self.close_doc_menu(cx); self.row_menu = None; crate::templates::save_as(&self.store, &id, self.window, cx) }

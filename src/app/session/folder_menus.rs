@@ -12,7 +12,12 @@ pub(crate) type SortSubSet = Rc<dyn Fn(&mut Workspace, bool, &mut App) -> bool>;
 
 /// `SortSubSet` for a row's menu (a folder's, a top-level folder's): its `sub`.
 pub(crate) fn row_sort_sub() -> SortSubSet {
-    Rc::new(|w, on, _| w.row_menu.as_mut().filter(|m| m.sub != on).map(|m| m.sub = on).is_some())
+    Rc::new(|w, on, _| w.row_menu.as_mut().filter(|m| m.sub != on).map(|m| { m.sub = on; m.more &= !on; }).is_some())
+}
+
+/// `SortSubSet` for the same menus' 更多 (`folders::row_menu::more_row`): one of the two is open at a time.
+pub(crate) fn row_more_sub() -> SortSubSet {
+    Rc::new(|w, on, _| w.row_menu.as_mut().filter(|m| m.more != on).map(|m| { m.more = on; m.sub &= !on; }).is_some())
 }
 
 /// `SortSubSet` for the page's 显示 menu.
@@ -99,9 +104,14 @@ impl Workspace {
         self.folder_page.read(cx).sort_row(id, label, open, self.sub_set(set, cx), self.sheet_folder(), &self.sort_to(cx))
     }
 
-    /// For the menu holding the 排序 row: the pointer elsewhere shuts its submenu.
-    pub(crate) fn sort_sub_shut(&self, set: SortSubSet, cx: &Context<Self>) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
-        crate::folder_page::menus::sub_shut(self.sub_set(set, cx))
+    /// For a folder's row menu: the pointer on any row but 排序 and 更多 shuts whichever submenu is open.
+    pub(crate) fn row_subs_shut(&self, cx: &Context<Self>) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
+        let (sort, more) = (self.sub_set(row_sort_sub(), cx), self.sub_set(row_more_sub(), cx));
+        crate::design::sub_move(move |ev: &MouseMoveEvent, window, cx| {
+            if crate::folders::row_menu::on_sub_row(ev.position) { return }
+            sort(false, window, cx);
+            more(false, window, cx);
+        })
     }
 
     /// The 排序 row's submenu (`FolderPage::sort_sub`).

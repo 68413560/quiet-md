@@ -39,6 +39,8 @@ pub enum EditorEvent {
     SaveCode,
     /// Toolbar 更多 → 文档库内搜索: the search dialog with this query.
     Search(String),
+    /// 历史评论 › 所有评论: every comment of every document.
+    AllComments,
     /// 展开目录 / 收起目录, remembered per document.
     Catalogue(bool),
     /// A 子页面列表 item or an @文档 link was clicked, where the click asks (`OpenIn`).

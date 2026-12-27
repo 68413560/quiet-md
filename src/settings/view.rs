@@ -858,8 +858,6 @@ impl SettingsView {
         };
         let g = crate::design::geo();
         div().w_full().flex().flex_col().gap(px(g.section_gap))
-            // who you are here, signed in or not: comments and the version history go by it
-            .child(group("group-profile", Some(tr("你的资料", "Profile")), self.profile_rows(cx)))
             // On the web a visit always opens on its folder's page and has no files opened alone.
             .child(group("group-general", Some(tr("基本", "Basics")), [
                 Some(row(tr("界面语言", "Interface language"), None, self.lang_select(p.lang(), cx)).into_any_element()),
@@ -892,6 +890,8 @@ impl SettingsView {
                         |w, i, cx| w.set_pref(|p| p.search_engine = ["", "baidu", "bing", "duckduckgo", "kagi"][i].into(), cx), cx)
                 }).into_any_element(),
             ]).collect()))
+            // who you are here, signed in or not: comments and the version history go by it (last: the user, 2026-12-28)
+            .child(group("group-profile", Some(tr("你的资料", "Profile")), self.profile_rows(cx)))
             .into_any_element()
     }
 

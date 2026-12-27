@@ -13,7 +13,7 @@ use crate::theme::{self, Theme, craft};
 use crate::ui::{TipExt, TipSide, TitleBarExt, ToastKind, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 use web_time::Instant;
@@ -626,6 +626,7 @@ pub struct Workspace {
     pub(crate) trash_page: Entity<crate::trash::TrashPage>,
     /// 表格 (文件夹表): the folder pages' tables open.
     pub(crate) folder_tables: Entity<crate::folder_table::FolderTables>,
+    pub(crate) cover_panel: Option<Layer<crate::folder_cover::CoverPanel>>,
     pub move_dlg: Option<Layer<crate::move_dialog::MoveDialog>>,
     /// 导出 Markdown 设置.
     pub export_md: Option<Layer<crate::export::ExportMd>>,
@@ -941,6 +942,7 @@ impl Workspace {
             more_btn_bounds: Rc::new(Cell::new(None)),
             native_sidebar: Default::default(),
             shortcuts: false,
+            cover_panel: None,
             move_dlg: None,
             export_md: None,
             import_apps: None,
@@ -1401,6 +1403,7 @@ impl Workspace {
             EditorEvent::Save => {
                 if !this.flush(cx) { this.confirm = Some(Confirm::SaveFailed); cx.notify(); }
             }
+            EditorEvent::AllComments => this.open_comments_page(window, cx),
             EditorEvent::Search(q) => {
                 this.open_search(window, cx);
                 this.search.update(cx, |s, cx| s.set_text(q, cx));
@@ -2854,8 +2857,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 所有评论 of the folder `scope` (a row id; `None`: everything open).
-    pub(crate) fn open_comments_page(&mut self, scope: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// 所有评论: every document's, from a document's 历史评论.
+    pub(crate) fn open_comments_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::comments_page::{CommentsPage, DocThreads, rows};
         self.row_menu = None;
         self.doc_menu = false;
@@ -2867,18 +2870,6 @@ impl Workspace {
         if let Some((id, d)) = &live && !d.comments.is_empty() { ids.push(id.clone()) }
         ids.sort();
         ids.dedup();
-        let name = match &scope {
-            Some(f) => {
-                // a top-level folder's row: what is in it; a folder: what is under it
-                let under: HashSet<String> = match crate::shared_store::top_of_row(f) {
-                    Some(k) => self.entries.iter().filter(|e| e.top == k).map(|e| e.id.clone()).collect(),
-                    None => crate::tree::Tree::new(&self.entries).subtree(f).into_iter().collect(),
-                };
-                ids.retain(|i| under.contains(i));
-                self.entries.iter().find(|e| &e.id == f).map(|e| crate::l10n::display_title(&e.title)).unwrap_or_else(|| self.folder_name(crate::shared_store::top_of_row(f).unwrap_or(f)))
-            }
-            None => String::new(),
-        };
         let mut docs = vec![];
         for id in ids {
             let doc = match &live { Some((l, d)) if *l == id => d.clone(), _ => match self.store.load(&id) { Ok(d) => d, Err(_) => continue } };
@@ -2889,7 +2880,7 @@ impl Workspace {
         }
         docs.sort_by(|a, b| b.threads[0].touched.cmp(&a.threads[0].touched));
         let keys = self.dialog_focus.handle.clone();
-        let view = cx.new(|_| CommentsPage { name, docs, filter: 0, scroll: ScrollHandle::new(), keys });
+        let view = cx.new(|_| CommentsPage { docs, filter: 0, scroll: ScrollHandle::new(), keys });
         self.comments_page = Some(self.layer(view, |w| &mut w.comments_page, window, cx));
         window.focus(&self.focus, cx);
         cx.notify();
@@ -3167,6 +3158,7 @@ impl Workspace {
         let behind = self.begin_panes(tiled, window, cx);
         let main = self.render_main(window, cx);
         let main = self.end_panes(main, behind, window, cx);
+        let cover_panel = self.cover_panel.as_ref().map(|l| l.view.clone());
         let move_dlg = self.move_dlg.as_ref().map(|l| l.view.clone());
         let export_md = self.export_md.as_ref().map(|l| l.view.clone());
         let import_apps = self.import_apps.as_ref().map(|l| l.view.clone());
@@ -3487,6 +3479,7 @@ impl Workspace {
             .children(e2ee_recover)
             .children(page_menus)
             .children(confirm)
+            .children(cover_panel)
             .children(move_dlg)
             .children(export_md)
             .children(import_apps)

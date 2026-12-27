@@ -622,7 +622,7 @@ impl Editor {
         if std::mem::take(&mut self.cm.orphaned) > 0 {
             let me = cx.entity().downgrade();
             let t = crate::design::Toast::new(ToastKind::Info, tr("评论的原文已删除", "The commented text was deleted"))
-                .description(tr("评论仍保留，在文件夹「…」菜单的「查看评论」里。", "The comment is kept, under Comments in the folder’s … menu."))
+                .description(tr("评论仍保留，在「…」菜单的「历史评论」里。", "The comment is kept, under Comment history in the … menu."))
                 .action(tr("撤销", "Undo"), move |window, cx| { let _ = me.update(cx, |e, cx| e.on_undo(&super::keymap::Undo, window, cx)); });
             // shown after this frame: the toaster draws the windows again
             let w = window.window_handle();
@@ -1288,20 +1288,22 @@ impl Editor {
         })));
         let first = self.core.doc.comments.iter().find(|x| x.id == t).is_some_and(|x| x.replies.first().is_some_and(|y| y.id == r));
         let (t3, r3) = (t.clone(), r.clone());
-        p = p.child(MenuItem::new("cm-delete").label(tr("删除", "Delete"))
+        p = p.child(MenuItem::new("cm-delete").label(tr("删除", "Delete")).destructive(true)
             .on_click(cx.listener(move |e, _, window, cx| { cx.stop_propagation(); e.delete_thread(&t3, if first { None } else { Some(r3.as_str()) }, window, cx) })));
         self.hang_off_tools(2. * crate::design::menu::PAD + 3. * crate::design::menu::ROW_H, p)
     }
 
     // ---- 历史评论
 
-    /// 历史评论 (the page's 更多): the solved threads, the last solved first, each with 重新打开 and 🗑.
+    /// 历史评论 (the page's 更多): what the pane no longer shows, the last touched first: the open threads whose
+    /// words were deleted, each with 🗑, and the solved ones, with 重新打开 too. 所有评论 at its foot.
     pub fn toggle_history(&mut self, cx: &mut Context<Self>) { self.cm.history = !self.cm.history; cx.notify() }
 
     fn history_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.cm.history { return None }
-        let mut solved: Vec<Thread> = self.core.doc.comments.iter().filter(|t| t.solved.is_some()).cloned().collect();
-        solved.sort_by_key(|t| std::cmp::Reverse(t.solved.as_ref().map_or(0, |s| s.at)));
+        let gone = comments::detached(&self.core.doc);
+        let mut solved: Vec<Thread> = self.core.doc.comments.iter().filter(|t| t.solved.is_some() || gone.contains(&t.id)).cloned().collect();
+        solved.sort_by_key(|t| std::cmp::Reverse(t.solved.as_ref().map_or(t.touched(), |s| s.at)));
         let vh = self.pane_size().height.as_f32();
         let mut list = div().id("cm-history").flex().flex_col().overflow_y_scroll().max_h(px((vh - 80.).clamp(200., 560.)));
         if solved.is_empty() {
@@ -1314,10 +1316,10 @@ impl Editor {
             let quote = if t.whole { tr("全文评论", "On the page").to_string() } else { comments::anchor_texts(&self.core.doc).get(&t.id).cloned().unwrap_or_else(|| t.quote.clone()) };
             let mut item = div().flex().flex_col().gap(px(10.)).px(px(16.)).py(px(14.)).border_b_1().border_color(color::border())
                 .child(div().flex().items_center().gap(px(8.))
-                    .child(div().flex_1().text_size(px(13.)).text_color(color::foreground()).child(tr("已解决此评论", "Resolved")))
-                    .child(Button::link(SharedString::from(format!("cm-reopen-{}", t.id))).sized(ButtonSize::Xs).label(tr("重新打开", "Reopen"))
+                    .child(div().flex_1().text_size(px(13.)).text_color(color::foreground()).child(if t.solved.is_some() { tr("已解决此评论", "Resolved") } else { tr("原文已删除", "Text deleted") }))
+                    .when(t.solved.is_some(), |d| d.child(Button::link(SharedString::from(format!("cm-reopen-{}", t.id))).sized(ButtonSize::Xs).label(tr("重新打开", "Reopen"))
                         .on_click(cx.listener(move |e, _, window, cx| e.solve_comment(&a, false, window, cx))))
-                    .child(div().w(px(1.)).h(px(12.)).bg(color::border()))
+                    .child(div().w(px(1.)).h(px(12.)).bg(color::border())))
                     .child(icon_btn(SharedString::from(format!("cm-hdel-{}", t.id)), "bin").tip(tr("删除", "Delete"), None)
                         .on_click(cx.listener(move |e, _, window, cx| e.delete_thread(&b, None, window, cx)))))
                 .child(div().px(px(8.)).py(px(8.)).rounded(px(crate::design::R - 6.)).bg(color::muted()).child(self.quote_line(Some(&t.id), &quote, false, cx)));
@@ -1336,6 +1338,7 @@ impl Editor {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(div().h(px(48.)).px(px(16.)).flex().items_center().gap(px(6.)).border_b_1().border_color(color::border())
                 .child(div().flex_1().text_size(px(15.)).font_weight(FontWeight::MEDIUM).text_color(color::foreground()).child(tr("历史评论", "Comment history")))
+                .child(Button::link("cm-all").sized(ButtonSize::Xs).label(tr("所有评论", "All comments")).on_click(cx.listener(|e, _, _, cx| { e.cm.history = false; cx.emit(super::view::EditorEvent::AllComments); cx.notify() })))
                 .child(icon_btn("cm-history-close", "x").on_click(cx.listener(|e, _, _, cx| { e.cm.history = false; cx.notify() }))))
             .child(list);
         // hung under the top bar's 更多, at the pane's top right (飞书)

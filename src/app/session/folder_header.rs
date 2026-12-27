@@ -56,7 +56,7 @@ impl Workspace {
             HeaderAct::More(on) => {
                 let Some(b) = self.folder_page.read(cx).anchor(TB_MORE) else { return };
                 let (pos, corner) = hang(b, Align::End, None);
-                self.row_menu = on.then(|| crate::shell::RowMenu { id: folder.to_string(), pos, corner, sub: false, batch: false, from: Some(TB_MORE.into()) });
+                self.row_menu = on.then(|| crate::shell::RowMenu { id: folder.to_string(), pos, corner, sub: false, more: false, batch: false, from: Some(TB_MORE.into()) });
             }
             HeaderAct::Create(on) => {
                 let Some(b) = self.folder_page.read(cx).anchor("create-folder") else { return };
